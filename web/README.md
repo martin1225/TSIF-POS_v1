@@ -1,0 +1,67 @@
+# TSI Jualan — sales PWA
+
+Phone app for field reps: **Nota Konsainan** and **Jualan Tunai**, printed on a 58 mm
+Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/apps-script`](../apps-script).
+
+- Vite + Preact + Dexie (IndexedDB). About 45 KB gzipped.
+- Installable, and works offline. Documents are always saved on the phone first, then sent.
+
+## Using it (reps)
+
+1. Open the app link in **Chrome on Android** → menu ⋮ → **Add to Home screen / Install app**.
+2. **Tetapan** (first run):
+   - Paste the Apps Script URL and the API key → **Muat turun data**.
+   - Choose your name and the printer method → **Simpan tetapan**.
+3. **Baru**:
+   - Choose Nota Konsainan / Jualan Tunai.
+   - Search the customer. Expiry dates are filled in from the last visit.
+   - Use + / − for quantities, add *Lain-lain* items if needed, then **Simpan & Cetak**.
+4. **Sejarah**: today's documents, sync status, reprint.
+   - The red bar at the top shows Online/Offline and how many documents haven't been sent yet.
+5. Press **Muat turun / kemas kini data** in Tetapan after you add customers or change prices in the sheet.
+
+### Printing (58 mm, 32 characters per line)
+
+Choose the method in **Tetapan → Pencetak**, then press **Cetak resit ujian**.
+**Pratonton** shows the receipt on screen.
+
+| Method | When to use |
+|---|---|
+| **Bluetooth terus** (default) | Printer supports **BLE**. Chrome prints to it directly; no other app needed. The first time (and after the app is reopened) Chrome shows a list: pick the printer. |
+| **RawBT** | Printer is Bluetooth **Classic only** (Chrome can't reach it). Install *RawBT* from the Play Store, pair the printer inside RawBT. The app sends the receipt to RawBT. |
+| **Cetak pelayar** | No Bluetooth printer: Android's print dialog (another printer app, or Save as PDF). |
+
+- **2 copies:** tick the box to print two receipts, *SALINAN PELANGGAN* and *SALINAN PEJABAT*.
+- **Reprint:** any document can be printed again from **Sejarah**.
+- **Printing never blocks saving.** If printing fails, the document is still saved; use *Cetak semula*.
+
+### Document numbers when offline
+
+With internet, the document is sent at once and prints with the real number (`CS-2611-0001`).
+Without internet, it prints a **temporary number** made of the agent initial and time
+(`M-261128143205`). It is sent automatically when the phone is back online, and **Sejarah**
+then shows the real number with the temporary one underneath, so both can be matched.
+
+Why not reserve a block of numbers per phone? Blocks are lost when a phone is reset or
+replaced, leave gaps, and come out of date order. Temporary numbers need no extra state.
+
+## Developing
+
+```bash
+cd web
+npm install
+node dev/mock-server.mjs      # fake Apps Script on :8787 (key: dev-key), runs the real Code.gs
+npm run dev                   # app on :5173 → in Tetapan use http://localhost:8787/exec + dev-key
+npm run build                 # → dist/
+npm test                      # receipt layout / ESC/POS tests
+node dev/e2e.cjs              # end-to-end test of dist/ (phone-sized browser, fake BLE printer)
+```
+
+## Deploying to GitHub Pages
+
+1. Repo **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+2. Push to `main` (or **Actions → Deploy PWA to GitHub Pages → Run workflow**).
+3. The app is then at `https://<user>.github.io/<repo>/`.
+
+Note: GitHub Pages for a **private** repo needs a paid GitHub plan (Pro/Team). The app
+contains no secrets (each phone enters the URL and key), so a public repo is also fine.

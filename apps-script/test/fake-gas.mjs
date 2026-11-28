@@ -1,0 +1,69 @@
+// Small fakes of the Apps Script services, enough to run Code.gs in Node.
+// Used by run-tests.mjs and by the PWA's local mock server (web/dev/mock-server.mjs).
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+
+/* ---------- fakes ---------- */
+export class Range {
+  constructor(sh, r, c, nr, nc) { Object.assign(this, { sh, r, c, nr, nc }); }
+  getValues() {
+    const out = [];
+    for (let i = 0; i < this.nr; i++) {
+      const row = this.sh.data[this.r - 1 + i] || [];
+      out.push(Array.from({ length: this.nc }, (_, j) => row[this.c - 1 + j] ?? ''));
+    }
+    return out;
+  }
+  setValues(v) {
+    assert.equal(v.length, this.nr, 'setValues row count');
+    v.forEach((row, i) => {
+      assert.equal(row.length, this.nc, 'setValues col count');
+      const target = (this.sh.data[this.r - 1 + i] ||= []);
+      row.forEach((x, j) => { target[this.c - 1 + j] = x; });
+    });
+    return this;
+  }
+  setFontWeight() { return this; }
+}
+export class Sheet {
+  constructor(name, data = []) { this.name = name; this.data = data; }
+  getName() { return this.name; }
+  getLastRow() { let n = this.data.length; while (n && !this.data[n - 1].some((x) => x !== '' && x != null)) n--; return n; }
+  getLastColumn() { return Math.max(0, ...this.data.map((r) => r.length)); }
+  getRange(r, c, nr = 1, nc = 1) { return new Range(this, r, c, nr, nc); }
+  getDataRange() { return new Range(this, 1, 1, this.getLastRow(), this.getLastColumn()); }
+  appendRow(row) { this.data[this.getLastRow()] = [...row]; }
+  setFrozenRows() {}
+}
+export function makeContext(sheets) {
+  const props = {};
+  const ss = {
+    getSheetByName: (n) => sheets[n] || null,
+    insertSheet: (n) => (sheets[n] = new Sheet(n)),
+  };
+  const pad = (n) => String(n).padStart(2, '0');
+  const ctx = {
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    PropertiesService: { getScriptProperties: () => ({
+      getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: (k) => { delete props[k]; },
+    }) },
+    ContentService: {
+      MimeType: { JSON: 'json' },
+      createTextOutput: (s) => ({ body: s, setMimeType() { return this; } }),
+    },
+    Utilities: {
+      getUuid: () => crypto.randomUUID(),
+      formatDate: (d, _tz, f) => f
+        .replace('yyyy', d.getFullYear()).replace('yy', String(d.getFullYear()).slice(2))
+        .replace('MM', pad(d.getMonth() + 1)).replace('dd', pad(d.getDate())),
+    },
+    Logger: { log() {} },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(new URL('../Code.gs', import.meta.url), 'utf8'), ctx);
+  return ctx;
+}
+

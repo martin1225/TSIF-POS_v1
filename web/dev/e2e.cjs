@@ -1,0 +1,145 @@
+// End-to-end check of the built PWA against the mock server, in a phone-sized Chromium.
+//   npm run build && node dev/e2e.cjs   (needs Playwright; starts its own servers)
+// Screenshots go to dev/shots/.
+const { chromium } = require('playwright');
+const { spawn } = require('child_process');
+const path = require('path');
+const assert = require('assert/strict');
+
+const root = path.join(__dirname, '..');
+const shots = path.join(__dirname, 'shots');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0'); })();
+
+(async () => {
+  const mock = spawn('node', ['dev/mock-server.mjs'], { cwd: root, env: { ...process.env, PORT: '8787', DELAY: '200' } });
+  const web = spawn(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), 'preview', '--port', '4173', '--strictPort'], { cwd: root });
+  const browser = await chromium.launch();
+  try {
+    // Wait until both servers answer (fixed sleeps made the test flaky).
+    for (const u of ['http://localhost:8787/dump', 'http://localhost:4173/']) {
+      for (let i = 0; ; i++) {
+        try { if ((await fetch(u)).ok) break; } catch { /* not up yet */ }
+        if (i > 100) throw new Error('Server did not start: ' + u);
+        await wait(200);
+      }
+    }
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ['geolocation'], geolocation: { latitude: 6.1254, longitude: 102.2381 } });
+    // Fake BLE printer: records every byte the app writes.
+    await ctx.addInitScript(() => {
+      window.__printed = [];
+      const ch = { properties: { writeWithoutResponse: true },
+        writeValueWithoutResponse: async (b) => { window.__printed.push(...b); } };
+      const dev = { name: 'FakePrinter', addEventListener() {}, gatt: { connected: false, async connect() {
+        this.connected = true;
+        return { getPrimaryService: async (u) => { if (u.startsWith('000018f0')) return { getCharacteristics: async () => [ch] }; throw new Error('no service'); } };
+      } } };
+      Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => dev } });
+    });
+    const printed = () => page.evaluate(() => String.fromCharCode(...window.__printed));
+    const clearPrinted = () => page.evaluate(() => { window.__printed = []; });
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => { throw e; });
+    page.on('dialog', (d) => d.accept());
+    await page.goto('http://localhost:4173/');
+
+    // --- Setup
+    await page.getByPlaceholder('https://script.google.com').fill('http://localhost:8787/exec');
+    await page.locator('input').nth(1).fill('dev-key');
+    await page.getByText('Download / refresh data').click();
+    await page.getByText(/customers, 7 items downloaded/).waitFor();
+    await page.locator('select').selectOption('Martin');
+    await page.getByText('Print 2 copies').click();
+    await page.getByText('Preview').click();
+    await page.getByText('Print test receipt').click();
+    await page.getByText('Sent to printer').waitFor();
+    const test = await printed();
+    assert.ok(test.includes('CUSTOMER COPY') && test.includes('OFFICE COPY') && test.includes('TSI Food Industries'));
+    await page.getByText('Print 2 copies').click(); // back to 1 copy
+    await clearPrinted();
+    await page.screenshot({ path: `${shots}/1-setup.png`, fullPage: true });
+    await page.getByText('Save settings').click();
+
+    // --- Online cash sale
+    await page.getByText('Cash Sale').click();
+    await page.getByPlaceholder(/Search customer/).fill('contoh satu');
+    await page.locator('.matches li').first().click();
+    const firstDate = page.locator('.line input[type=date]').first();
+    assert.equal(await firstDate.inputValue(), '2027-06-18', 'expiry pre-filled from last visit');
+    const plus = page.locator('.line').nth(0).getByLabel('More');
+    await plus.click(); await plus.click(); await plus.click();          // Original × 3
+    await page.locator('.line').nth(3).getByLabel('More').click();      // Sambal Kering 300g × 1
+    await page.getByText('+ Add other item').click();
+    await page.getByPlaceholder('Item name').fill('Kuih Bangkit');
+    await page.getByPlaceholder('RM').fill('5');
+    await page.locator('.line.other').getByLabel('More').click();
+    await page.locator('textarea').fill('Ujian e2e');
+    assert.match(await page.locator('.savebar b').innerText(), /RM 25\.10/); // 3×4.50 + 6.60 + 5.00
+    await page.screenshot({ path: `${shots}/2-form.png`, fullPage: true });
+    await page.getByText('Save & Print').click();
+    await page.getByText(`CS-${yymm}-0001`).waitFor();
+    await page.getByText('Sent to office.').waitFor();
+    await page.waitForFunction(() => window.__printed.slice(-4).join() === '29,86,66,0'); // ends with cut
+    const r1 = await printed();
+    assert.ok(r1.includes('CASH SALE') && r1.includes(`CS-${yymm}-0001`) && r1.includes('Kuih Bangkit'));
+    assert.ok(!r1.includes('COPY'), 'one copy');
+    await clearPrinted();
+    await page.screenshot({ path: `${shots}/3-saved.png` });
+
+    // --- Offline consignment note with expired pull-back
+    await ctx.setOffline(true);
+    await page.getByText('New document').click();
+    await page.getByText('Consignment Note').click();
+    await page.getByPlaceholder(/Search customer/).fill('maju aman');
+    await page.locator('.matches li').first().click();
+    await page.locator('.line').nth(1).getByLabel('More').click();
+    await page.locator('.line').nth(1).locator('input[type=date]').fill('2027-05-05');
+    await page.getByText('+ Expired stock returned').click();
+    await page.locator('.card').filter({ hasText: 'Expired stock returned' }).locator('.line').nth(1).getByLabel('More').click();
+    await page.getByText('Save & Print').click();
+    await page.getByText(/Not sent yet/).waitFor();
+    const temp = await page.locator('.docno').innerText();
+    await page.waitForFunction(() => window.__printed.slice(-4).join() === '29,86,66,0'); // ends with cut
+    const r2 = await printed();
+    assert.ok(r2.includes('CONSIGNMENT NOTE') && r2.includes(temp) && r2.includes('(Temporary no.)') && r2.includes('EXPIRED STOCK RETURNED'));
+    assert.match(temp, /^M-\d{12}(-\d+)?$/, 'temporary number');
+    await page.getByText('1 not sent').waitFor();
+    await page.screenshot({ path: `${shots}/4-offline.png` });
+
+    // Draft survives a reload
+    await page.getByText('New document').click();
+    await page.getByText('Cash Sale').click();
+    await page.reload();
+    await page.locator('.doctype').getByText('Cash Sale').waitFor({ timeout: 5000 }).catch(async (e) => {
+      await page.screenshot({ path: `${shots}/fail-reload.png` });
+      console.log('PAGE TEXT:', (await page.locator('body').innerText()).slice(0, 300));
+      console.log('DRAFT:', await page.evaluate(() => localStorage.getItem('tsi.draft')).catch(() => 'n/a'));
+      throw e;
+    });
+
+    // --- Back online → auto sync replaces the number
+    await ctx.setOffline(false);
+    await page.getByRole('button', { name: /History/ }).click();
+    await page.getByText(`CN-${yymm}-0001`).waitFor({ timeout: 15000 });
+    await page.getByText(`temp: ${temp}`).waitFor();
+    assert.equal(await page.locator('.badge').count(), 0);
+    await page.screenshot({ path: `${shots}/5-history.png` });
+
+    // --- Check what reached the "sheet"
+    const dump = await (await fetch('http://localhost:8787/dump')).json();
+    const docs = dump.Docs.slice(1);
+    assert.equal(docs.length, 2);
+    assert.equal(docs[0][9], 25.1);
+    assert.equal(docs[0][11], 6.1254);
+    const form = dump.Form.slice(-2);
+    assert.equal(form[0][3], 'CONTOH KEDAI SATU');
+    assert.equal(form[0][6], 3);                     // Cash: Original
+    assert.match(form[0][5], /\[CS-\d{4}-0001\] Ujian e2e\nKuih Bangkit - 1/);
+    assert.equal(form[1][8], 0);                     // CN → Cash: Curry 0
+    assert.ok(dump.DocLines.some((l) => l[7] === 'RETURN_EXPIRED'));
+    console.log('E2E passed');
+  } finally {
+    await browser.close();
+    mock.kill(); web.kill();
+  }
+})().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });
