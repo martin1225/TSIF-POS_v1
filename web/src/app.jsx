@@ -3,6 +3,7 @@ import { getConfig, isConfigured } from './config.js';
 import { loadMaster } from './master.js';
 import { startAutoSync, onSyncChange, pendingCount } from './sync.js';
 import { pruneOld } from './docs.js';
+import { onUpdateReady } from './pwa.js';
 import { Setup } from './screens/setup.jsx';
 import { NewDoc } from './screens/newdoc.jsx';
 import { History } from './screens/history.jsx';
@@ -13,8 +14,10 @@ export function App() {
   const [tab, setTab] = useState('new');
   const [pending, setPending] = useState(0);
   const [online, setOnline] = useState(navigator.onLine);
+  const [updateReady, setUpdateReady] = useState(false);
 
   useEffect(() => {
+    onUpdateReady(() => setUpdateReady(true));
     loadMaster().then(setMaster);
     pruneOld();
     startAutoSync(getConfig);
@@ -45,6 +48,11 @@ export function App() {
           {pending > 0 && <span class="badge">{pending} not sent</span>}
         </div>
       </header>
+      {updateReady && (
+        <button class="updatebar" onClick={() => window.location.reload()}>
+          🔄 New version ready. Tap here to update.
+        </button>
+      )}
 
       <main>
         {current === 'new' && <NewDoc {...props} />}

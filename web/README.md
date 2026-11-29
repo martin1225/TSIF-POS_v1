@@ -20,6 +20,17 @@ Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/a
    - The red bar at the top shows Online/Offline and how many documents haven't been sent yet.
 5. Press **Muat turun / kemas kini data** in Tetapan after you add customers or change prices in the sheet.
 
+### Updates
+
+New versions are published automatically.
+- **When the app checks:** on start, every time it comes back on screen, and every 30 minutes.
+- **In the background:** it reloads itself once the new version has downloaded.
+- **While open:** a yellow bar shows **"New version ready. Tap here to update."**
+- **Which version:** shown at the bottom of **Settings** ("App version: date time").
+
+Updating never loses data. Unsent documents and the half-filled form stay on the phone.
+**Never use "Clear storage / Clear data" for the app in Chrome:** that deletes unsent documents.
+
 ### Printing (58 mm, 32 characters per line)
 
 Choose the method in **Tetapan → Pencetak**, then press **Cetak resit ujian**.
@@ -55,6 +66,7 @@ npm run dev                   # app on :5173 → in Tetapan use http://localhost
 npm run build                 # → dist/
 npm test                      # receipt layout / ESC/POS tests
 node dev/e2e.cjs              # end-to-end test of dist/ (phone-sized browser, fake BLE printer)
+node dev/update-test.cjs      # an installed app picks up a newly published version
 ```
 
 ## Deploying to GitHub Pages

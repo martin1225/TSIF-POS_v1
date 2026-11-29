@@ -104,3 +104,6 @@ main { padding: 10px; }
 .seg button { flex: 1; border: 0; background: #fff; padding: 12px 6px; min-height: 48px; font-weight: 600; color: var(--muted); }
 .seg button + button { border-left: 1px solid #d1d5db; }
 .seg button.on { background: var(--cs); color: #fff; }
+
+.updatebar { display: block; width: 100%; border: 0; background: #fbbf24; color: #111; font-weight: 700; padding: 14px; font-size: 16px; }
+.center-text { text-align: center; }

@@ -7,6 +7,7 @@ import { buildReceipts, printDoc } from '../print/index.js';
 import { receiptHtml } from '../print/html.js';
 import { connect, bleConnected, bleName, bleSupported } from '../print/ble.js';
 import { sampleDoc } from '../print/sample.js';
+import { BUILD } from '../pwa.js';
 
 export function Setup({ cfg, setCfg, master, setMaster, onDone }) {
   const [c, setC] = useState(cfg);
@@ -98,6 +99,7 @@ export function Setup({ cfg, setCfg, master, setMaster, onDone }) {
       </section>
 
       <button class="btn primary wide" onClick={save}>Save settings</button>
+      <p class="hint center-text">App version: {BUILD}</p>
     </div>
   );
 }
