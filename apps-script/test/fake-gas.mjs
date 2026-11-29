@@ -25,12 +25,15 @@ export class Range {
     });
     return this;
   }
+  setValue(v) { return this.setValues([[v]]); }
+  insertCheckboxes() { return this.setValues(Array.from({ length: this.nr }, () => Array(this.nc).fill(false))); }
   setFontWeight() { return this; }
 }
 export class Sheet {
   constructor(name, data = []) { this.name = name; this.data = data; }
   getName() { return this.name; }
   getLastRow() { let n = this.data.length; while (n && !this.data[n - 1].some((x) => x !== '' && x != null)) n--; return n; }
+  getMaxRows() { return Math.max(this.data.length, 2); }
   getLastColumn() { return Math.max(0, ...this.data.map((r) => r.length)); }
   getRange(r, c, nr = 1, nc = 1) { return new Range(this, r, c, nr, nc); }
   getDataRange() { return new Range(this, 1, 1, this.getLastRow(), this.getLastColumn()); }

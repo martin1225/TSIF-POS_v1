@@ -74,6 +74,10 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.getByPlaceholder('RM').fill('5');
     await page.locator('.line.other').getByLabel('More').click();
     await page.locator('textarea').fill('Ujian e2e');
+    // This customer is ticked "Consignment price" in the sheet → bill starts at consignment prices
+    assert.match(await page.locator('.seg button.on').innerText(), /Consignment price ★/);
+    assert.match(await page.locator('.savebar b').innerText(), /RM 26\.40/); // 3×4.80 + 7.00 + 5.00
+    await page.locator('.seg').getByText('Cash price').click();               // rep switches this bill
     assert.match(await page.locator('.savebar b').innerText(), /RM 25\.10/); // 3×4.50 + 6.60 + 5.00
     await page.screenshot({ path: `${shots}/2-form.png`, fullPage: true });
     await page.getByText('Save & Print').click();
@@ -130,6 +134,8 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     const docs = dump.Docs.slice(1);
     assert.equal(docs.length, 2);
     assert.equal(docs[0][9], 25.1);
+    assert.equal(docs[0][16], 'cash');     // price tier chosen on the bill
+    assert.equal(docs[1][16], 'consign');  // consignment note
     assert.equal(docs[0][11], 6.1254);
     const form = dump.Form.slice(-2);
     assert.equal(form[0][3], 'CONTOH KEDAI SATU');

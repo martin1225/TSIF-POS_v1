@@ -7,10 +7,10 @@ sales PWA. It replaces the Google Form "Sales Record". Your existing tabs keep w
 
 | Tab | What happens |
 |---|---|
-| `Customer` | **Read only.** Debtor list = `Nama Syarikat` + `Nama Kedai`. Rows with Status `Closed` are hidden. |
+| `Customer` | Debtor list = `Nama Syarikat` + `Nama Kedai`. Rows with Status `Closed` are hidden. **One added column:** `Consignment price` (tick box, see below). Nothing else is written. |
 | `Form: Sales Record` | **One row appended per document**, same layout as the Form. Cash Sale → `Cash: X` = qty sold. Consignment Note → `Cash: X` = 0. `Exp: X` = expiry date entered. `Catatan` = `[DOC-NO] remarks` + any "Lain-lain" items. `Email address` left blank. |
 | `Items` *(new)* | `code, name, price_consign, price_cash, active, form_name`. **Edit prices here.** `form_name` must match the Form column name (e.g. `Sambal Kering` for `Cash: Sambal Kering`). Add new products here. If a product has no Form column, leave `form_name` blank and it goes into Catatan. |
-| `Docs` *(new)* | One row per document (uuid, doc_no, type, date, agent, debtor, totals, GPS, temp_no…). |
+| `Docs` *(new)* | One row per document (uuid, doc_no, type, date, agent, debtor, totals, GPS, temp_no, price_tier…). |
 | `DocLines` *(new)* | One row per line: `CONSIGN`, `SOLD` or `RETURN_EXPIRED` (expired pulled back, RM0). |
 | `Counters` *(new)* | Running numbers `CN-YYMM-0001`, `CS-YYMM-0001`, restart every month. Don't edit while reps are syncing. |
 | `Agents` *(new)* | `name, initial, active`. Add/disable reps here. The initial is used for offline temporary numbers. |
@@ -45,6 +45,23 @@ Every other tab (Status, Route, Cash, Last Visit, Top Sales, Sales Customer, For
    `Form: Sales Record`; delete it (and the rows in Docs/DocLines) if you want.
 
    Quick browser check: open `YOUR_URL?action=ping&key=YOUR_API_KEY`.
+
+### Price tier per customer (Consignment price tick box)
+
+Some shops pay the **consignment price** on Cash Sales instead of the cash price.
+
+1. Run **`addPriceTierColumn`** once in the Apps Script editor (same way as `setup`).
+   This adds a `Consignment price` tick-box column at the end of the `Customer` tab, all unticked.
+2. Tick the shops that should be billed at the consignment price.
+3. Reps press **Download / refresh data** in the app's Settings.
+
+In the app, a Cash Sale for a ticked shop starts on **Consignment price ★**. The rep can switch
+to **Cash price** for that one bill (or the other way round). The receipt is the same CASH SALE
+bill either way, only the prices differ. The tier used is saved in `Docs` → `price_tier`.
+Consignment Notes always use the consignment price.
+
+Don't sort or rearrange rows in the `Customer` tab. Each tick belongs to the row it is on.
+(The `Status` tab is sorted by a formula, which is why the tick box is not there.)
 
 ### Updating the code later
 

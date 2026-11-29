@@ -150,4 +150,28 @@ test('counter resets when month changes', () => {
   assert.equal(r.results[0].doc_no, `CS-${yymm}-0001`);
 });
 
+test('price tier: Customer tick-box column → debtor.tier; Docs records price_tier', () => {
+  assert.equal(ctx.addPriceTierColumn(), 'Added in column 11');
+  assert.equal(ctx.addPriceTierColumn(), 'Column already exists');
+  const c = sheets.Customer.data;
+  assert.equal(c[0][10], 'Consignment price');
+  assert.equal(c[1][10], false);
+  c[1][10] = true; // YIE ENTERPRISE ticked
+  const b = get({ action: 'bootstrap', key: KEY });
+  assert.equal(b.debtors.find((d) => d.name === 'YIE ENTERPRISE').tier, 'consign');
+  assert.equal(b.debtors.find((d) => d.name.startsWith('NAA')).tier, 'cash');
+  const r = post({ key: KEY, action: 'submit', docs: [{ ...cs, uuid: 'u-tier', price_tier: 'consign' }] });
+  assert.equal(r.results[0].ok, true);
+  assert.equal(sheets.Docs.data.at(-1)[16], 'consign');
+  post({ key: KEY, action: 'submit', docs: [{ ...cs, uuid: 'u-tier-old' }] }); // older app: no price_tier sent
+  assert.equal(sheets.Docs.data.at(-1)[16], 'cash');
+});
+
+test('existing Docs tab from older version gets the new header cell', () => {
+  sheets.Docs.data[0] = sheets.Docs.data[0].slice(0, 16);
+  get({ action: 'bootstrap', key: KEY });
+  assert.equal(sheets.Docs.data[0][16], 'price_tier');
+  assert.equal(sheets.Docs.data[0][0], 'uuid');
+});
+
 console.log(`\n${passed} tests passed`);

@@ -11,14 +11,14 @@ const DELAY = Number(process.env.DELAY || 300); // ms, to feel like the real thi
 
 const FORM_HEAD = ['Timestamp', 'Email address', 'Agent', 'Nama Syarikat', 'Nama Kedai', 'Catatan',
   ...['Original', 'Curry', 'Sira Sambal', 'Jagung', 'Sour Cream', 'Sambal Kering', 'Kerepek Bawang'].flatMap((n) => [`Cash: ${n}`, `Exp: ${n}`])];
-const CUSTOMER_HEAD = ['Timestamp', 'Agent', 'Nama Syarikat', 'Nama Kedai', 'Jenis Perniagaan', 'No Telefon (yang ada WhatsApp)', 'Location Google map / Website Link ', 'Gambar Perniagaan', 'Status', 'Catatan'];
+const CUSTOMER_HEAD = ['Timestamp', 'Agent', 'Nama Syarikat', 'Nama Kedai', 'Jenis Perniagaan', 'No Telefon (yang ada WhatsApp)', 'Location Google map / Website Link ', 'Gambar Perniagaan', 'Status', 'Catatan', 'Consignment price'];
 
 // Made-up customers (600, to check the picker stays fast).
 const words = ['MAJU', 'BERKAT', 'JAYA', 'ENTERPRISE', 'KEDAI RUNCIT', 'RESTORAN', 'NASI KERABU', 'MINI MARKET', 'TRADING', 'SUP'];
-const customers = [['', '', 'CONTOH KEDAI SATU', 'KEDAI SATU PASIR MAS', 'Kedai Runcit', '', '', '', '', '']];
+const customers = [['', '', 'CONTOH KEDAI SATU', 'KEDAI SATU PASIR MAS', 'Kedai Runcit', '', '', '', '', '', true]]; // ticked: consignment price
 for (let i = 0; i < 600; i++) {
   const n = `${words[i % 10]} ${['AMAN', 'SERI', 'BUDI', 'NUR', 'MAWAR', 'CAHAYA'][i % 6]} ${i}`;
-  customers.push(['', '', n, `${n} CAWANGAN`, 'Kedai Runcit', '', '', '', i % 50 === 0 ? 'Closed' : '', '']);
+  customers.push(['', '', n, `${n} CAWANGAN`, 'Kedai Runcit', '', '', '', i % 50 === 0 ? 'Closed' : '', '', false]);
 }
 const sheets = {
   Customer: new Sheet('Customer', [CUSTOMER_HEAD, ...customers]),

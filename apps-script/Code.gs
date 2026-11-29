@@ -42,7 +42,7 @@ var HEAD = {
   ITEMS: ['code', 'name', 'price_consign', 'price_cash', 'active', 'form_name'],
   DOCS: ['uuid', 'doc_no', 'doc_type', 'datetime', 'agent', 'debtor_code', 'debtor_name',
     'shop_name', 'total_qty', 'total_amount', 'remarks', 'gps_lat', 'gps_lng', 'printed',
-    'temp_no', 'received_at'],
+    'temp_no', 'received_at', 'price_tier'],
   LINES: ['doc_no', 'item_code', 'item_name', 'qty', 'unit_price', 'amount', 'expiry_date',
     'line_type'],
   COUNTERS: ['doc_type', 'prefix', 'next_no', 'period'],
@@ -85,6 +85,11 @@ var SEED = {
 
 var LINE_TYPES = { CONSIGN: 1, SOLD: 1, RETURN_EXPIRED: 1 };
 
+// Tick-box column at the end of the "Customer" tab. Ticked = this customer's
+// Cash Sales are billed at the consignment price (price_consign) instead of
+// the cash price. Add it once with addPriceTierColumn().
+var PRICE_TIER_HEADER = 'Consignment price';
+
 /* ======================================================================
  * Setup (run once from the editor)
  * ==================================================================== */
@@ -108,6 +113,23 @@ function rotateApiKey() {
   return setup();
 }
 
+/**
+ * Run once: adds the "Consignment price" tick-box column after the last column
+ * of the Customer tab (all boxes unticked). Does nothing if it already exists.
+ * Keep the Customer tab's row order as it is (don't sort it), so each tick stays
+ * with its customer.
+ */
+function addPriceTierColumn() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.CUSTOMER);
+  var lastCol = sh.getLastColumn();
+  var headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+  if (headers.indexOf(PRICE_TIER_HEADER) >= 0) return 'Column already exists';
+  var col = lastCol + 1;
+  sh.getRange(1, col).setValue(PRICE_TIER_HEADER).setFontWeight('bold');
+  sh.getRange(2, col, sh.getMaxRows() - 1, 1).insertCheckboxes();
+  return 'Added in column ' + col;
+}
+
 function ensureTabs_() {
   ensureSheet_(TAB.ITEMS, HEAD.ITEMS, SEED.ITEMS);
   ensureSheet_(TAB.DOCS, HEAD.DOCS, []);
@@ -121,7 +143,14 @@ function ensureTabs_() {
 function ensureSheet_(name, headers, seedRows) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sh = ss.getSheetByName(name);
-  if (sh) return sh;
+  if (sh) {
+    // Tab exists: only add header cells for columns introduced by newer code.
+    var have = sh.getRange(1, 1, 1, headers.length).getValues()[0];
+    for (var i = 0; i < headers.length; i++) {
+      if (have[i] === '') sh.getRange(1, i + 1).setValue(headers[i]).setFontWeight('bold');
+    }
+    return sh;
+  }
   sh = ss.insertSheet(name);
   sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
   sh.setFrozenRows(1);
@@ -189,7 +218,8 @@ function bootstrap_() {
     var name = String(r['Nama Syarikat'] || '');
     if (!name.trim()) return;
     if (String(r['Status'] || '').trim().toLowerCase() === 'closed') return;
-    debtors.push({ code: name, name: name, shop: String(r['Nama Kedai'] || '') });
+    debtors.push({ code: name, name: name, shop: String(r['Nama Kedai'] || ''),
+      tier: isTrue_(r[PRICE_TIER_HEADER]) ? 'consign' : 'cash' });
   });
   debtors.sort(function (a, b) { return a.name.trim().localeCompare(b.name.trim()); });
 
@@ -313,6 +343,8 @@ function validateDoc_(doc) {
     gps_lng: doc.gps_lng == null ? '' : doc.gps_lng,
     printed: Number(doc.printed) || 0,
     temp_no: String(doc.temp_no || ''),
+    price_tier: doc.price_tier === 'consign' || doc.price_tier === 'cash' ? doc.price_tier
+      : (doc.doc_type === 'CN' ? 'consign' : 'cash'),
     lines: lines,
     total_qty: main.reduce(function (s, l) { return s + l.qty; }, 0),
     total_amount: round2_(main.reduce(function (s, l) { return s + l.amount; }, 0))
@@ -354,7 +386,7 @@ function writeLines_(ss, docNo, d) {
 function writeDoc_(sh, docNo, d) {
   sh.appendRow([d.uuid, docNo, d.doc_type, d.datetime, d.agent, d.debtor_code, d.debtor_name,
     d.shop_name, d.total_qty, d.total_amount, d.remarks, d.gps_lat, d.gps_lng, d.printed,
-    d.temp_no, new Date()]);
+    d.temp_no, new Date(), d.price_tier]);
 }
 
 /**

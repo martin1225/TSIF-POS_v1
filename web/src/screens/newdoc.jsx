@@ -9,7 +9,7 @@ import { printDoc } from '../print/index.js';
 import { connect as connectPrinter } from '../print/ble.js';
 
 const DRAFT_KEY = 'tsi.draft';
-const emptyDraft = () => ({ type: null, debtorId: null, shop: '', qty: {}, exp: {}, ret: {}, retExp: {}, others: [], remarks: '', showRet: false });
+const emptyDraft = () => ({ type: null, debtorId: null, tier: 'cash', shop: '', qty: {}, exp: {}, ret: {}, retExp: {}, others: [], remarks: '', showRet: false });
 const loadDraft = () => { try { return { ...emptyDraft(), ...JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}') }; } catch { return emptyDraft(); } };
 const todayIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 
@@ -38,14 +38,18 @@ export function NewDoc({ cfg, master }) {
       () => {}, { enableHighAccuracy: true, timeout: 15000, maximumAge: 120000 });
   }, [f.debtorId]);
 
-  const price = (item) => (f.type === 'CS' ? item.price_cash : item.price_consign);
+  // Consignment notes always use the consignment price. Cash sales use the
+  // customer's price tier (from the sheet), which the rep can switch per bill.
+  const tier = f.type === 'CN' ? 'consign' : f.tier;
+  const price = (item) => (tier === 'consign' ? item.price_consign : item.price_cash);
   const lines = buildLines(f, master.items, price);
   const t = totals(lines);
   const today = todayIso();
 
   function pickDebtor(d) {
     // Pre-fill the latest known shelf expiry dates for this customer.
-    upd(d ? { debtorId: d.id, shop: d.shop || '', exp: { ...(d.exp || {}) } } : { debtorId: null, shop: '', exp: {} });
+    upd(d ? { debtorId: d.id, tier: d.tier || 'cash', shop: d.shop || '', exp: { ...(d.exp || {}) } }
+      : { debtorId: null, tier: 'cash', shop: '', exp: {} });
   }
 
   async function save() {
@@ -77,6 +81,7 @@ export function NewDoc({ cfg, master }) {
         gps_lat: gps.current?.lat ?? null,
         gps_lng: gps.current?.lng ?? null,
         printed: 0,
+        price_tier: tier,
         lines,
         total_qty: t.qty,
         total_amount: t.amount,
@@ -144,6 +149,19 @@ export function NewDoc({ cfg, master }) {
           <>
             <label>Shop name</label>
             <input value={f.shop} onInput={(e) => upd({ shop: e.target.value })} />
+            {f.type === 'CS' && (
+              <>
+                <label>Price</label>
+                <div class="seg">
+                  {[['cash', 'Cash price'], ['consign', 'Consignment price']].map(([k, label]) => (
+                    <button type="button" key={k} class={f.tier === k ? 'on' : ''} onClick={() => upd({ tier: k })}>
+                      {label}{(debtor.tier || 'cash') === k ? ' ★' : ''}
+                    </button>
+                  ))}
+                </div>
+                <p class="hint">★ = this customer's usual price (set in the sheet's Customer tab).</p>
+              </>
+            )}
           </>
         )}
       </section>

@@ -56,7 +56,7 @@ export function History({ cfg, master }) {
               <b>{docNumber(d)}</b>
               <span class={`chip ${cls}`}>{label}</span>
             </div>
-            <div>{DOC_LABELS[d.doc_type]} · {fmtDateTime(d.datetime)}</div>
+            <div>{DOC_LABELS[d.doc_type]}{d.doc_type === 'CS' && d.price_tier === 'consign' ? ' (consignment price)' : ''} · {fmtDateTime(d.datetime)}</div>
             <div><b>{d.debtor_name}</b></div>
             <div class="row between">
               <span>{d.total_qty} unit · RM {rm(d.total_amount)}</span>
