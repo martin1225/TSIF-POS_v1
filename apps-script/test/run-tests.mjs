@@ -17,6 +17,12 @@ const sheets = {
     ['', '', 'NA NASI KERABU', 'NA NASI KERABU', 'RESTORAN', '', '', '', 'Closed', ''],
     ['', '', 'NAA BERKAT JAYA ENTERPRISE ', '', 'KEDAI RUNCIT', '', '', '', '', ''],
   ]),
+  // The real customer list; Customer = UNIQUE() of it
+  'Form: Customer Baru': new Sheet('Form: Customer Baru', [
+    [...CUSTOMER_HEAD],
+    ['', '', 'YIE ENTERPRISE', 'KAKTI PASAR LAMA', 'RESTORAN', '', '', '', '', ''],
+    ['', '', 'NAA BERKAT JAYA ENTERPRISE ', '', 'KEDAI RUNCIT', '', '', '', '', ''],
+  ]),
   'Form: Sales Record': new Sheet('Form: Sales Record', [FORM_HEAD, oldFormRow]),
 };
 
@@ -150,10 +156,11 @@ test('counter resets when month changes', () => {
   assert.equal(r.results[0].doc_no, `CS-${yymm}-0001`);
 });
 
-test('price tier: Customer tick-box column → debtor.tier; Docs records price_tier', () => {
+test('price tier: Form: Customer Baru tick-box column → debtor.tier; Docs records price_tier', () => {
   assert.equal(ctx.addPriceTierColumn(), 'Added in column 11');
   assert.equal(ctx.addPriceTierColumn(), 'Column already exists');
-  const c = sheets.Customer.data;
+  const c = sheets['Form: Customer Baru'].data;
+  assert.ok(!sheets.Customer.data[0].includes('Consignment price')); // formula tab untouched
   assert.equal(c[0][10], 'Consignment price');
   assert.equal(c[1][10], false);
   c[1][10] = true; // YIE ENTERPRISE ticked
@@ -172,6 +179,43 @@ test('existing Docs tab from older version gets the new header cell', () => {
   get({ action: 'bootstrap', key: KEY });
   assert.equal(sheets.Docs.data[0][16], 'price_tier');
   assert.equal(sheets.Docs.data[0][0], 'uuid');
+});
+
+test('records: app docs with lines + old Google Form visits, filters', () => {
+  const all = get({ action: 'records', key: KEY, from: '2025-01-01', to: '2030-12-31' });
+  assert.equal(all.ok, true);
+  const app = all.records.filter((r) => r.source === 'app');
+  const form = all.records.filter((r) => r.source === 'form');
+  assert.equal(app.length, sheets.Docs.getLastRow() - 1);
+  assert.equal(form.length, 1); // only the old visit; app-written Form rows are skipped
+  assert.equal(form[0].debtor_name, 'KEDAI RUNCIT ANA SALOR');
+  assert.equal(form[0].agent, 'Zurina');
+  assert.equal(form[0].total_qty, 3);
+  assert.deepEqual(form[0].lines.map((l) => [l.item_name, l.qty, l.expiry_date]),
+    [['Original', 1, '2025-10-26'], ['Curry', 0, '2025-10-26'], ['Sira Sambal', 2, '2025-10-22']]);
+  assert.equal(form[0].datetime, new Date(2025, 4, 13, 12, 5, 8).toISOString());
+  const first = app.find((r) => r.id === 'u-cs-1');
+  assert.equal(first.doc_no, `CS-${yymm}-0001`);
+  assert.equal(first.total_amount, 31.7);
+  assert.equal(first.lines[0].expiry_date, '2027-04-12');
+  const cn = app.find((r) => r.id === 'u-cn-1');
+  assert.deepEqual(cn.lines.map((l) => [l.line_type, l.qty, l.expiry_date]),
+    [['CONSIGN', 5, '2027-05-05'], ['RETURN_EXPIRED', 2, '2026-11-01']]);
+  // newest first
+  assert.ok(all.records.every((r, i, a) => i === 0 || a[i - 1].datetime >= r.datetime));
+  // filters
+  const t = (p) => get({ action: 'records', key: KEY, from: '2025-01-01', to: '2030-12-31', ...p }).records;
+  assert.ok(t({ type: 'CN' }).every((r) => r.doc_type === 'CN'));
+  assert.equal(t({ type: 'FORM' }).length, 1);
+  assert.ok(t({ agent: 'zurina' }).every((r) => r.agent === 'Zurina'));
+  assert.ok(t({ q: 'naa berkat' }).length > 0);
+  assert.equal(t({ q: 'nobody here' }).length, 0);
+  assert.equal(get({ action: 'records', key: KEY, from: '2025-05-13', to: '2025-05-13' }).records.length, 1);
+  assert.equal(get({ action: 'records', key: KEY, from: '2025-05-14', to: '2025-05-20' }).records.length, 0);
+  // default: last 7 days
+  const d = get({ action: 'records', key: KEY });
+  assert.ok(d.records.every((r) => r.source === 'app'));
+  assert.equal(get({ action: 'records' }).ok, false); // key required
 });
 
 console.log(`\n${passed} tests passed`);

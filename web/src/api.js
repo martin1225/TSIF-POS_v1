@@ -19,10 +19,11 @@ async function call(url, options, timeoutMs) {
   }
 }
 
-export function apiGet(cfg, action, timeoutMs = 30000) {
+export function apiGet(cfg, action, timeoutMs = 30000, params = {}) {
   const u = new URL(cfg.url);
   u.searchParams.set('action', action);
   u.searchParams.set('key', cfg.key);
+  for (const [k, v] of Object.entries(params)) if (v !== '' && v != null) u.searchParams.set(k, v);
   return call(u.toString(), { method: 'GET' }, timeoutMs);
 }
 

@@ -7,7 +7,8 @@ sales PWA. It replaces the Google Form "Sales Record". Your existing tabs keep w
 
 | Tab | What happens |
 |---|---|
-| `Customer` | Debtor list = `Nama Syarikat` + `Nama Kedai`. Rows with Status `Closed` are hidden. **One added column:** `Consignment price` (tick box, see below). Nothing else is written. |
+| `Customer` | **Read only.** The app's customer list = `Nama Syarikat` + `Nama Kedai`; rows with Status `Closed` are hidden. (This tab is `=UNIQUE('Form: Customer Baru'!A:V)`, so new customers come from the "Customer Baru" Google Form.) |
+| `Form: Customer Baru` | **One added column:** `Consignment price` (tick box, see below). Nothing else is written. |
 | `Form: Sales Record` | **One row appended per document**, same layout as the Form. Cash Sale → `Cash: X` = qty sold. Consignment Note → `Cash: X` = 0. `Exp: X` = expiry date entered. `Catatan` = `[DOC-NO] remarks` + any "Lain-lain" items. `Email address` left blank. |
 | `Items` *(new)* | `code, name, price_consign, price_cash, active, form_name`. **Edit prices here.** `form_name` must match the Form column name (e.g. `Sambal Kering` for `Cash: Sambal Kering`). Add new products here. If a product has no Form column, leave `form_name` blank and it goes into Catatan. |
 | `Docs` *(new)* | One row per document (uuid, doc_no, type, date, agent, debtor, totals, GPS, temp_no, price_tier…). |
@@ -16,7 +17,7 @@ sales PWA. It replaces the Google Form "Sales Record". Your existing tabs keep w
 | `Agents` *(new)* | `name, initial, active`. Add/disable reps here. The initial is used for offline temporary numbers. |
 | `Settings` *(new)* | Receipt header and footer (company name, SSM no., address, phone, email). |
 
-Every other tab (Status, Route, Cash, Last Visit, Top Sales, Sales Customer, Form: Customer Baru) is not touched.
+Every other tab (Status, Route, Cash, Last Visit, Top Sales, Sales Customer) is not touched.
 
 ## Deploy (about 10 minutes, one time)
 
@@ -51,7 +52,8 @@ Every other tab (Status, Route, Cash, Last Visit, Top Sales, Sales Customer, For
 Some shops pay the **consignment price** on Cash Sales instead of the cash price.
 
 1. Run **`addPriceTierColumn`** once in the Apps Script editor (same way as `setup`).
-   This adds a `Consignment price` tick-box column at the end of the `Customer` tab, all unticked.
+   This adds a `Consignment price` tick-box column at the end of the `Form: Customer Baru` tab
+   (after the last column), all unticked.
 2. Tick the shops that should be billed at the consignment price.
 3. Reps press **Download / refresh data** in the app's Settings.
 
@@ -60,8 +62,9 @@ to **Cash price** for that one bill (or the other way round). The receipt is the
 bill either way, only the prices differ. The tier used is saved in `Docs` → `price_tier`.
 Consignment Notes always use the consignment price.
 
-Don't sort or rearrange rows in the `Customer` tab. Each tick belongs to the row it is on.
-(The `Status` tab is sorted by a formula, which is why the tick box is not there.)
+The tick sits on the same row as the customer's form answer, so sorting that tab is safe.
+(`Customer` and `Status` are formula tabs, which is why the tick box is not there: a tick next to
+formula output can end up beside the wrong customer.)
 
 ### Updating the code later
 
@@ -81,6 +84,7 @@ This keeps the **same URL**. ("New deployment" would create a new URL, and every
 |---|---|
 | `GET ?action=ping&key=K` | `{ok, time}` |
 | `GET ?action=bootstrap&key=K` | `{ok, debtors:[{code,name,shop}], items:[{code,name,price_consign,price_cash}], agents:[{name,initial}], settings:{...}}` |
+| `GET ?action=records&key=K&from=YYYY-MM-DD&to=YYYY-MM-DD&agent=&type=&q=` | `{ok, records:[…], truncated}` — every transaction, newest first, max 500. Default range: last 7 days. `type`: `CS`, `CN` or `FORM` (old Google Form visits). Used by History → All records. |
 | `POST` (body `text/plain`) `{key, action:"submit", docs:[doc…]}` | `{ok, results:[{uuid, ok, doc_no, duplicate, error}]}` |
 
 A doc looks like this:

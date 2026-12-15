@@ -20,10 +20,17 @@ for (let i = 0; i < 600; i++) {
   const n = `${words[i % 10]} ${['AMAN', 'SERI', 'BUDI', 'NUR', 'MAWAR', 'CAHAYA'][i % 6]} ${i}`;
   customers.push(['', '', n, `${n} CAWANGAN`, 'Kedai Runcit', '', '', '', i % 50 === 0 ? 'Closed' : '', '', false]);
 }
+// An old Google Form visit from yesterday, to show up in History → All records.
+const y = new Date(Date.now() - 864e5);
+const yText = `${String(y.getDate()).padStart(2, '0')}/${String(y.getMonth() + 1).padStart(2, '0')}/${y.getFullYear()} 15:20:00`;
 const sheets = {
-  Customer: new Sheet('Customer', [CUSTOMER_HEAD, ...customers]),
+  // Customer is a UNIQUE() copy of Form: Customer Baru (no tick-box column);
+  // the "Consignment price" tick lives in Form: Customer Baru.
+  Customer: new Sheet('Customer', [CUSTOMER_HEAD.slice(0, -1), ...customers.map((r) => r.slice(0, -1))]),
+  'Form: Customer Baru': new Sheet('Form: Customer Baru', [CUSTOMER_HEAD, ...customers]),
   'Form: Sales Record': new Sheet('Form: Sales Record', [FORM_HEAD,
-    ['01/11/2026 10:00:00', '', 'Martin', 'CONTOH KEDAI SATU', '', '', 2, '18/06/2027', 1, '30/07/2027', 0, '10/06/2027', 0, '', 0, '', 0, '', 0, '']]),
+    ['01/11/2026 10:00:00', '', 'Martin', 'CONTOH KEDAI SATU', '', '', 2, '18/06/2027', 1, '30/07/2027', 0, '10/06/2027', 0, '', 0, '', 0, '', 0, ''],
+    [yText, '', 'Zurina', 'KEDAI LAMA FORM', 'KEDAI LAMA', 'old form visit', 4, '01/09/2027', 0, '', 1, '02/09/2027', 0, '', 0, '', 0, '', 0, '']]),
 };
 const ctx = makeContext(sheets);
 ctx.setup();

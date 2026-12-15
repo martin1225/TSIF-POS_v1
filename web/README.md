@@ -9,16 +9,21 @@ Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/a
 ## Using it (reps)
 
 1. Open the app link in **Chrome on Android** → menu ⋮ → **Add to Home screen / Install app**.
-2. **Tetapan** (first run):
-   - Paste the Apps Script URL and the API key → **Muat turun data**.
-   - Choose your name and the printer method → **Simpan tetapan**.
-3. **Baru**:
-   - Choose Nota Konsainan / Jualan Tunai.
+2. **Settings** (first run):
+   - Paste the Apps Script URL and the API key → **Download / refresh data**.
+   - Choose your name and the printer method → **Save settings**.
+3. **New**:
+   - Choose Consignment Note / Cash Sale.
    - Search the customer. Expiry dates are filled in from the last visit.
-   - Use + / − for quantities, add *Lain-lain* items if needed, then **Simpan & Cetak**.
-4. **Sejarah**: today's documents, sync status, reprint.
+   - Use + / − for quantities, add *Other items* if needed, then **Save & Print**.
+4. **History**:
+   - **This phone**: documents made on this phone (Today / 7 days / 60 days), sync status, reprint.
+   - **All records**: every transaction in the Google Sheet, from all agents: app documents
+     and the older Google Form visits. Filter by dates, agent, type and customer; tap a record
+     to see its items, and reprint app documents. Needs internet.
    - The red bar at the top shows Online/Offline and how many documents haven't been sent yet.
-5. Press **Muat turun / kemas kini data** in Tetapan after you add customers or change prices in the sheet.
+5. Press **Download / refresh data** in Settings after you add customers or change prices in the sheet.
+   The customer list comes from the `Customer` tab (which copies `Form: Customer Baru`).
 
 ### Updates
 

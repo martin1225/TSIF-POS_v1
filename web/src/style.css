@@ -107,3 +107,10 @@ main { padding: 10px; }
 
 .updatebar { display: block; width: 100%; border: 0; background: #fbbf24; color: #111; font-weight: 700; padding: 14px; font-size: 16px; }
 .center-text { text-align: center; }
+
+/* History → All records */
+.row > .grow { flex: 1 1 0; min-width: 0; margin-top: 0; }
+.row > select { flex: 1 1 0; min-width: 0; }
+.record { cursor: pointer; }
+.record .lines { border-top: 1px dashed #d1d5db; margin-top: 8px; padding-top: 6px; cursor: default; }
+.record .lines .row { margin-top: 4px; flex-wrap: nowrap; font-size: 14px; }

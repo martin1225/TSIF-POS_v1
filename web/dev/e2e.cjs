@@ -143,6 +143,21 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     assert.match(form[0][5], /\[CS-\d{4}-0001\] Ujian e2e\nKuih Bangkit - 1/);
     assert.equal(form[1][8], 0);                     // CN → Cash: Curry 0
     assert.ok(dump.DocLines.some((l) => l[7] === 'RETURN_EXPIRED'));
+
+    // --- History → All records: both app docs + yesterday's Google Form visit
+    await page.getByRole('button', { name: /All records/ }).click();
+    const summary = page.getByTestId('records-summary');
+    await summary.waitFor({ timeout: 15000 });
+    assert.match(await summary.innerText(), /^3 records · Cash RM 25\.10/);
+    await page.getByText('KEDAI LAMA FORM').waitFor();
+    await page.getByText('KEDAI LAMA FORM').click();           // expand: lines from Cash:/Exp: columns
+    await page.getByText('exp 01/09/2027').waitFor();
+    await page.getByText(`CS-${yymm}-0001`).click();             // app doc: lines + reprint
+    await page.getByRole('button', { name: /Reprint/ }).waitFor();
+    await page.screenshot({ path: `${shots}/6-all-records.png`, fullPage: true });
+    await page.getByLabel('Type').selectOption('FORM');
+    await page.getByRole('button', { name: /Show records/ }).click();
+    await page.waitForFunction(() => /^1 records/.test(document.querySelector('[data-testid=records-summary]')?.innerText || ''));
     console.log('E2E passed');
   } finally {
     await browser.close();
