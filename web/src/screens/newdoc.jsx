@@ -28,6 +28,8 @@ export function NewDoc({ cfg, master }) {
   const gps = useRef(null);
 
   const debtor = useMemo(() => master.debtors.find((d) => d.id === f.debtorId) || null, [f.debtorId, master.debtors]);
+  // Consignment stock on this shop's shelf (from the Stock tab; blank with an older server).
+  const shelf = (code) => (debtor && debtor.stock && debtor.stock[code] != null ? debtor.stock[code] : null);
   const upd = (patch) => setF((old) => ({ ...old, ...patch }));
   const updMap = (key, code, v) => setF((old) => ({ ...old, [key]: { ...old[key], [code]: v } }));
 
@@ -159,7 +161,7 @@ export function NewDoc({ cfg, master }) {
                     </button>
                   ))}
                 </div>
-                <p class="hint">★ = this customer's usual price (set in the sheet's Customer tab).</p>
+                <p class="hint">★ = this customer's usual price (consign_price tick in the sheet's Customers tab).</p>
               </>
             )}
           </>
@@ -176,7 +178,10 @@ export function NewDoc({ cfg, master }) {
               const e = f.exp[item.code] || '';
               return (
                 <div class="line" key={item.code}>
-                  <div class="lname"><b>{item.name}</b><span>RM {rm(price(item))}</span></div>
+                  <div class="lname">
+                    <b>{item.name}{shelf(item.code) != null && <small class="shelf"> · on shelf {shelf(item.code)}</small>}</b>
+                    <span>RM {rm(price(item))}</span>
+                  </div>
                   <div class="lctl">
                     <Stepper value={q} onChange={(v) => updMap('qty', item.code, v)} />
                     <input type="date" class={e && e < today ? 'expired' : ''} value={e}
@@ -187,7 +192,7 @@ export function NewDoc({ cfg, master }) {
               );
             })}
 
-            <h4>Other items (e.g. Kuih Bangkit)</h4>
+            <h4>Other items (not in the list)</h4>
             {f.others.map((o, i) => {
               const set = (patch) => upd({ others: f.others.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
               return (
@@ -220,7 +225,7 @@ export function NewDoc({ cfg, master }) {
                     <h3>Expired stock returned</h3>
                     {master.items.map((item) => (
                       <div class="line" key={item.code}>
-                        <div class="lname"><b>{item.name}</b></div>
+                        <div class="lname"><b>{item.name}{shelf(item.code) != null && <small class="shelf"> · on shelf {shelf(item.code)}</small>}</b></div>
                         <div class="lctl">
                           <Stepper value={f.ret[item.code] || 0} onChange={(v) => updMap('ret', item.code, v)} />
                           <input type="date" value={f.retExp[item.code] || ''}

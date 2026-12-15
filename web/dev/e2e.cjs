@@ -47,7 +47,7 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.getByPlaceholder('https://script.google.com').fill('http://localhost:8787/exec');
     await page.locator('input').nth(1).fill('dev-key');
     await page.getByText('Download / refresh data').click();
-    await page.getByText(/customers, 7 items downloaded/).waitFor();
+    await page.getByText(/customers, 13 items downloaded/).waitFor();
     await page.locator('select').selectOption('Martin');
     await page.getByText('Print 2 copies').click();
     await page.getByText('Preview').click();
@@ -68,7 +68,8 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     assert.equal(await firstDate.inputValue(), '2027-06-18', 'expiry pre-filled from last visit');
     const plus = page.locator('.line').nth(0).getByLabel('More');
     await plus.click(); await plus.click(); await plus.click();          // Original × 3
-    await page.locator('.line').nth(3).getByLabel('More').click();      // Sambal Kering 300g × 1
+    await page.locator('.line').nth(2).getByLabel('More').click();      // Sambal 300g × 1
+    assert.match(await page.locator('.line').nth(0).innerText(), /on shelf 10/); // shelf stock from the Stock tab
     await page.getByText('+ Add other item').click();
     await page.getByPlaceholder('Item name').fill('Kuih Bangkit');
     await page.getByPlaceholder('RM').fill('5');
@@ -131,17 +132,16 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
 
     // --- Check what reached the "sheet"
     const dump = await (await fetch('http://localhost:8787/dump')).json();
-    const docs = dump.Docs.slice(1);
+    const docs = dump.Docs.slice(1).filter((d) => d[17] === 'app');
     assert.equal(docs.length, 2);
     assert.equal(docs[0][9], 25.1);
     assert.equal(docs[0][16], 'cash');     // price tier chosen on the bill
     assert.equal(docs[1][16], 'consign');  // consignment note
     assert.equal(docs[0][11], 6.1254);
-    const form = dump.Form.slice(-2);
-    assert.equal(form[0][3], 'CONTOH KEDAI SATU');
-    assert.equal(form[0][6], 3);                     // Cash: Original
-    assert.match(form[0][5], /\[CS-\d{4}-0001\] Ujian e2e\nKuih Bangkit - 1/);
-    assert.equal(form[1][8], 0);                     // CN → Cash: Curry 0
+    assert.equal(docs[0][5], 'C0900');               // customer id
+    const stock = (id, code) => dump.Stock.find((r) => r[0] === id && r[2] === code);
+    assert.equal(stock('C0900', 'ORI')[4], 7);       // 10 on the shelf − 3 sold
+    assert.equal(stock('C0900', 'SSB')[4], -1);      // sold without opening stock: shows up as −1 for HQ to check
     assert.ok(dump.DocLines.some((l) => l[7] === 'RETURN_EXPIRED'));
 
     // --- History → All records: both app docs + yesterday's Google Form visit

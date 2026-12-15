@@ -28,6 +28,13 @@ export class Range {
   setValue(v) { return this.setValues([[v]]); }
   insertCheckboxes() { return this.setValues(Array.from({ length: this.nr }, () => Array(this.nc).fill(false))); }
   setFontWeight() { return this; }
+  clearContent() {
+    for (let i = 0; i < this.nr; i++) {
+      const row = this.sh.data[this.r - 1 + i];
+      if (row) for (let j = 0; j < this.nc; j++) if (this.c - 1 + j < row.length) row[this.c - 1 + j] = '';
+    }
+    return this;
+  }
 }
 export class Sheet {
   constructor(name, data = []) { this.name = name; this.data = data; }
@@ -40,15 +47,21 @@ export class Sheet {
   appendRow(row) { this.data[this.getLastRow()] = [...row]; }
   setFrozenRows() {}
 }
-export function makeContext(sheets) {
+const book = (sheets) => ({
+  getSheetByName: (n) => sheets[n] || null,
+  insertSheet: (n) => (sheets[n] = new Sheet(n)),
+  setSpreadsheetTimeZone() {}, setSpreadsheetLocale() {},
+});
+/** sheets: the bound spreadsheet's tabs; others: { spreadsheetId: tabs } for openById. */
+export function makeContext(sheets, others = {}) {
   const props = {};
-  const ss = {
-    getSheetByName: (n) => sheets[n] || null,
-    insertSheet: (n) => (sheets[n] = new Sheet(n)),
-  };
+  const ss = book(sheets);
   const pad = (n) => String(n).padStart(2, '0');
   const ctx = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => ss, flush() {},
+      openById: (id) => { if (!others[id]) throw new Error('No access to ' + id); return book(others[id]); },
+    },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     PropertiesService: { getScriptProperties: () => ({
       getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: (k) => { delete props[k]; },

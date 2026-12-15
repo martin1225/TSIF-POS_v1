@@ -3,45 +3,43 @@
 //   node web/dev/mock-server.mjs        → http://localhost:8787/exec  key: dev-key
 // Sheet contents can be inspected at  GET /dump
 import http from 'node:http';
-import { Sheet, makeContext } from '../../apps-script/test/fake-gas.mjs';
+import { makeContext } from '../../apps-script/test/fake-gas.mjs';
+import { oldDb, masterBook, masterRow, OLD_DB_ID, MASTER_ID } from '../../apps-script/test/fixtures.mjs';
 
 process.env.TZ = 'Asia/Kuala_Lumpur';
 const PORT = Number(process.env.PORT || 8787);
 const DELAY = Number(process.env.DELAY || 300); // ms, to feel like the real thing
 
-const FORM_HEAD = ['Timestamp', 'Email address', 'Agent', 'Nama Syarikat', 'Nama Kedai', 'Catatan',
-  ...['Original', 'Curry', 'Sira Sambal', 'Jagung', 'Sour Cream', 'Sambal Kering', 'Kerepek Bawang'].flatMap((n) => [`Cash: ${n}`, `Exp: ${n}`])];
-const CUSTOMER_HEAD = ['Timestamp', 'Agent', 'Nama Syarikat', 'Nama Kedai', 'Jenis Perniagaan', 'No Telefon (yang ada WhatsApp)', 'Location Google map / Website Link ', 'Gambar Perniagaan', 'Status', 'Catatan', 'Consignment price'];
-
-// Made-up customers (600, to check the picker stays fast).
+// Old sheets to migrate from: the test fixtures plus 600 made-up customers
+// (to check the picker stays fast) and one customer with stock on the shelf.
 const words = ['MAJU', 'BERKAT', 'JAYA', 'ENTERPRISE', 'KEDAI RUNCIT', 'RESTORAN', 'NASI KERABU', 'MINI MARKET', 'TRADING', 'SUP'];
-const customers = [['', '', 'CONTOH KEDAI SATU', 'KEDAI SATU PASIR MAS', 'Kedai Runcit', '', '', '', '', '', true]]; // ticked: consignment price
+const extra = [masterRow({ 'Customer ID': 'C0900', 'Match Status': 'Matched', 'Registered Name': 'CONTOH KEDAI SATU',
+  'Business Name': 'KEDAI SATU PASIR MAS', Area: 'TANAH MERAH-PASIR MAS', 'Outlet Status': 'Active',
+  'Qty: Original / Ubi Masin': 10, 'Qty: Curry / Ubi Kari': 5, 'Last Exp (Sheet 1): Original': '18/06/2027',
+  'Last Exp (Sheet 1): Curry': '30/07/2027', 'Last Exp (Sheet 1): Sira Sambal': '10/06/2027' })];
 for (let i = 0; i < 600; i++) {
   const n = `${words[i % 10]} ${['AMAN', 'SERI', 'BUDI', 'NUR', 'MAWAR', 'CAHAYA'][i % 6]} ${i}`;
-  customers.push(['', '', n, `${n} CAWANGAN`, 'Kedai Runcit', '', '', '', i % 50 === 0 ? 'Closed' : '', '', false]);
+  extra.push(masterRow({ 'Customer ID': `C${1000 + i}`, 'Match Status': 'Matched', 'Registered Name': n,
+    'Business Name': `${n} CAWANGAN`, Area: 'KB 2', 'Outlet Status': i % 50 === 0 ? 'Closed' : 'Active' }));
 }
+const old = oldDb();
 // An old Google Form visit from yesterday, to show up in History → All records.
 const y = new Date(Date.now() - 864e5);
 const yText = `${String(y.getDate()).padStart(2, '0')}/${String(y.getMonth() + 1).padStart(2, '0')}/${y.getFullYear()} 15:20:00`;
-const sheets = {
-  // Customer is a UNIQUE() copy of Form: Customer Baru (no tick-box column);
-  // the "Consignment price" tick lives in Form: Customer Baru.
-  Customer: new Sheet('Customer', [CUSTOMER_HEAD.slice(0, -1), ...customers.map((r) => r.slice(0, -1))]),
-  'Form: Customer Baru': new Sheet('Form: Customer Baru', [CUSTOMER_HEAD, ...customers]),
-  'Form: Sales Record': new Sheet('Form: Sales Record', [FORM_HEAD,
-    ['01/11/2026 10:00:00', '', 'Martin', 'CONTOH KEDAI SATU', '', '', 2, '18/06/2027', 1, '30/07/2027', 0, '10/06/2027', 0, '', 0, '', 0, '', 0, ''],
-    [yText, '', 'Zurina', 'KEDAI LAMA FORM', 'KEDAI LAMA', 'old form visit', 4, '01/09/2027', 0, '', 1, '02/09/2027', 0, '', 0, '', 0, '', 0, '']]),
-};
-const ctx = makeContext(sheets);
-ctx.setup();
+old['Form: Sales Record'].data.push([yText, '', 'Zurina', 'KEDAI LAMA FORM', 'KEDAI LAMA', 'old form visit', 4, '01/09/2027', 0, '', 1, '02/09/2027', 0, '', 0, '', 0, '', 0, '']);
+
+const sheets = {}; // the new database
+const ctx = makeContext(sheets, { [OLD_DB_ID]: old, [MASTER_ID]: masterBook(extra) });
+console.log(ctx.migrateFromOld());
 ctx.PropertiesService.getScriptProperties().setProperty('API_KEY', 'dev-key');
+sheets.Customers.data.find((r) => r[0] === 'C0900')[9] = true; // ticked: consignment price
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' };
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/dump') {
     res.writeHead(200, cors);
-    return res.end(JSON.stringify(Object.fromEntries(['Docs', 'DocLines', 'Counters'].map((k) => [k, sheets[k].data]).concat([['Form', sheets['Form: Sales Record'].data.slice(-5)]])), null, 1));
+    return res.end(JSON.stringify(Object.fromEntries(['Docs', 'DocLines', 'Counters', 'Stock'].map((k) => [k, sheets[k].data])), null, 1));
   }
   if (req.method === 'OPTIONS') { res.writeHead(405); return res.end(); } // like Apps Script: no preflight support
   let body = '';

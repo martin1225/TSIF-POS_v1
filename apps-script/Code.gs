@@ -1,12 +1,26 @@
 /**
- * TSI Sales PWA — Google Apps Script backend
- * ------------------------------------------
- * Bound to the "Sales Record" Google Sheet. Deployed as a Web App
- * (Execute as: Me, Who has access: Anyone).
+ * TSI Sales PWA — Google Apps Script backend (v2: its own database)
+ * -----------------------------------------------------------------
+ * Bound to the "TSI Sales DB" Google Sheet (owned by hq@tsifood.co).
+ * Deployed as a Web App (Execute as: Me, Who has access: Anyone).
+ *
+ * Tabs (all owned by this script; created by setup()):
+ *   Customers  one row per customer, key = customer_id (C0001…). HQ edits here.
+ *   Items      products and prices. HQ edits here.
+ *   Stock      consignment stock on each shop's shelf: qty + latest expiry per
+ *              customer per item. Opening balance from the migration, then kept
+ *              up to date by every document (CN adds, CS and expired returns deduct).
+ *   Docs       one row per transaction. doc_type CS / CN (made in the app) or
+ *              FORM (older Google Form visits, imported). source = app / import-app / import-form.
+ *   DocLines   item lines of every transaction.
+ *   Counters   running numbers CN-YYMM-0001 / CS-YYMM-0001 (restart monthly).
+ *   Agents     reps; the initial is used for offline temporary numbers.
+ *   Settings   receipt header and footer.
  *
  * Endpoints (all need the shared API key):
  *   GET  ?action=ping&key=KEY        → { ok, time }
  *   GET  ?action=bootstrap&key=KEY   → { ok, debtors, items, agents, settings }
+ *   GET  ?action=records&key=KEY&from=&to=&agent=&type=&q=  → { ok, records, truncated }
  *   POST body (text/plain JSON):
  *        { key, action:"submit", docs:[ doc, ... ] }
  *        → { ok, results:[ { uuid, ok, doc_no, duplicate, error } ] }
@@ -14,23 +28,20 @@
  * The client sends POST bodies as text/plain so the browser does not send a
  * CORS preflight (Apps Script cannot answer OPTIONS requests).
  *
- * Safety rules for the existing sheet:
- *   - Old tabs are never edited, only read — except "Form: Sales Record",
- *     where one row per document is APPENDED at the bottom, using the column
- *     names in its header row (so column order does not matter).
- *   - New tabs (Items, Docs, DocLines, Counters, Agents, Settings) are created
- *     only if missing. Existing ones are never overwritten.
- *
- * First-time setup: run setup() once from the Apps Script editor.
+ * First-time setup: run setup(), then migrateFromOld() once (see README).
  */
 
 var TZ = 'Asia/Kuala_Lumpur';
 
+// Where migrateFromOld() copies from (IDs from the sheets' URLs).
+var OLD_DB_ID = '1B_5UnbIUqTX2fJFUEfSrQk77OkcYbptr_yPUaxvRlMY';     // TSI Food DB (old)
+var MASTER_ID = '1csrevoq037rDM6w04nMQXgskeGR2ReLoWWJd33Pu64w';     // LISTING OUTLET & QTY
+var MASTER_TAB = 'Customer Master';
+
 var TAB = {
-  CUSTOMER: 'Customer',              // =UNIQUE('Form: Customer Baru'!A:V)
-  CUSTOMER_FORM: 'Form: Customer Baru', // the real customer list (Google Form responses)
-  FORM: 'Form: Sales Record',
+  CUSTOMERS: 'Customers',
   ITEMS: 'Items',
+  STOCK: 'Stock',
   DOCS: 'Docs',
   LINES: 'DocLines',
   COUNTERS: 'Counters',
@@ -38,12 +49,17 @@ var TAB = {
   SETTINGS: 'Settings'
 };
 
-// Header rows of the tabs this script owns.
 var HEAD = {
+  CUSTOMERS: ['customer_id', 'name', 'shop', 'outlet_name', 'business_type', 'phone', 'agent',
+    'area', 'status', 'consign_price', 'payment_terms', 'display', 'maps_link', 'maps_link_2',
+    'registered_on', 'notes'],
+  // form_name = product name in the old Google Form ("Cash: <form_name>"); used by the migration.
   ITEMS: ['code', 'name', 'price_consign', 'price_cash', 'active', 'form_name'],
+  STOCK: ['customer_id', 'customer_name', 'item_code', 'item_name', 'qty', 'expiry_date',
+    'updated_at', 'last_doc_no'],
   DOCS: ['uuid', 'doc_no', 'doc_type', 'datetime', 'agent', 'debtor_code', 'debtor_name',
     'shop_name', 'total_qty', 'total_amount', 'remarks', 'gps_lat', 'gps_lng', 'printed',
-    'temp_no', 'received_at', 'price_tier'],
+    'temp_no', 'received_at', 'price_tier', 'source'],
   LINES: ['doc_no', 'item_code', 'item_name', 'qty', 'unit_price', 'amount', 'expiry_date',
     'line_type'],
   COUNTERS: ['doc_type', 'prefix', 'next_no', 'period'],
@@ -51,29 +67,17 @@ var HEAD = {
   SETTINGS: ['key', 'value']
 };
 
-// Seed data, written only when a tab is first created. Edit in the sheet afterwards.
-// form_name = the product name used in "Form: Sales Record" column headers
-// ("Cash: <form_name>" / "Exp: <form_name>"). Leave blank for items with no column;
-// those are written into Catatan instead.
+// Seed data, written only when a tab is first created (the migration replaces it).
 var SEED = {
   ITEMS: [
-    ['ORI', 'Original', 4.80, 4.50, true, 'Original'],
-    ['CUR', 'Curry', 4.80, 4.50, true, 'Curry'],
-    ['SSB', 'Sira Sambal', 4.80, 4.50, true, 'Sira Sambal'],
-    ['SKR', 'Sambal Kering 300g', 7.00, 6.60, true, 'Sambal Kering'],
-    ['JAG', 'Jagung', 4.80, 4.50, true, 'Jagung'],
-    ['SCR', 'Sour Cream', 4.80, 4.50, true, 'Sour Cream'],
-    ['BWG', 'Kerepek Bawang', 4.80, 4.50, true, 'Kerepek Bawang']
+    ['ORI', 'Kerepek Ubi Masin 150g', 4.80, 4.50, true, 'Original'],
+    ['CUR', 'Kerepek Ubi Kari Ayam 150g', 4.80, 4.50, true, 'Curry'],
+    ['SSB', 'Kerepek Ubi Sambal 300g', 7.00, 6.60, true, 'Sira Sambal'],
+    ['SKR', 'Kerepek Ubi Sambal Kering 150g', 4.80, 4.50, true, 'Sambal Kering'],
+    ['JAG', 'Kerepek Ubi Jagung 150g', 4.80, 4.50, true, 'Jagung']
   ],
-  COUNTERS: [
-    ['CN', 'CN', 1, ''],
-    ['CS', 'CS', 1, '']
-  ],
-  AGENTS: [
-    ['Martin', 'M', true],
-    ['Zurina', 'Z', true],
-    ['Aliff', 'A', true]
-  ],
+  COUNTERS: [['CN', 'CN', 1, ''], ['CS', 'CS', 1, '']],
+  AGENTS: [['Martin', 'M', true], ['Zurina', 'Z', true], ['Aliff', 'A', true]],
   SETTINGS: [
     ['company_name', 'TSI Food Industries Sdn Bhd'],
     ['company_reg', '200401001627 (640130-M)'],
@@ -85,13 +89,8 @@ var SEED = {
 };
 
 var LINE_TYPES = { CONSIGN: 1, SOLD: 1, RETURN_EXPIRED: 1 };
-
-// Tick-box column at the end of the "Form: Customer Baru" tab. Ticked = this
-// customer's Cash Sales are billed at the consignment price (price_consign)
-// instead of the cash price. Add it once with addPriceTierColumn().
-// (It is not in "Customer": that tab is a UNIQUE() formula, and a tick next
-// to formula output can end up beside the wrong row.)
-var PRICE_TIER_HEADER = 'Consignment price';
+// How each line type moves the shop's consignment stock.
+var STOCK_SIGN = { CONSIGN: 1, SOLD: -1, RETURN_EXPIRED: -1 };
 
 var RECORDS_LIMIT = 500; // max records returned by action=records
 
@@ -99,8 +98,11 @@ var RECORDS_LIMIT = 500; // max records returned by action=records
  * Setup (run once from the editor)
  * ==================================================================== */
 
-/** Creates the new tabs if missing and an API key if none exists. Logs the key. */
+/** Creates the tabs if missing and an API key if none exists. Logs the key. */
 function setup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ss.setSpreadsheetTimeZone(TZ);
+  ss.setSpreadsheetLocale('en_GB'); // dd/mm/yyyy dates
   ensureTabs_();
   var props = PropertiesService.getScriptProperties();
   var key = props.getProperty('API_KEY');
@@ -118,24 +120,10 @@ function rotateApiKey() {
   return setup();
 }
 
-/**
- * Run once: adds the "Consignment price" tick-box column after the last column
- * of "Form: Customer Baru" (all boxes unticked). Does nothing if it exists.
- * The tick sits in the same row as the customer's name, so sorting is safe.
- */
-function addPriceTierColumn() {
-  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.CUSTOMER_FORM);
-  var lastCol = sh.getLastColumn();
-  var headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
-  if (headers.indexOf(PRICE_TIER_HEADER) >= 0) return 'Column already exists';
-  var col = lastCol + 1;
-  sh.getRange(1, col).setValue(PRICE_TIER_HEADER).setFontWeight('bold');
-  sh.getRange(2, col, sh.getMaxRows() - 1, 1).insertCheckboxes();
-  return 'Added in column ' + col;
-}
-
 function ensureTabs_() {
+  ensureSheet_(TAB.CUSTOMERS, HEAD.CUSTOMERS, []);
   ensureSheet_(TAB.ITEMS, HEAD.ITEMS, SEED.ITEMS);
+  ensureSheet_(TAB.STOCK, HEAD.STOCK, []);
   ensureSheet_(TAB.DOCS, HEAD.DOCS, []);
   ensureSheet_(TAB.LINES, HEAD.LINES, []);
   ensureSheet_(TAB.COUNTERS, HEAD.COUNTERS, SEED.COUNTERS);
@@ -158,9 +146,7 @@ function ensureSheet_(name, headers, seedRows) {
   sh = ss.insertSheet(name);
   sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
   sh.setFrozenRows(1);
-  if (seedRows.length) {
-    sh.getRange(2, 1, seedRows.length, headers.length).setValues(seedRows);
-  }
+  if (seedRows.length) sh.getRange(2, 1, seedRows.length, headers.length).setValues(seedRows);
   return sh;
 }
 
@@ -214,41 +200,35 @@ function bootstrap_() {
   ensureTabs_();
   var ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  // Debtors come from the existing "Customer" tab (read only).
-  // There is no customer code column, so "Nama Syarikat" is the key — it is
-  // what the Status / Last Visit formulas match on. The text is returned
-  // exactly as stored (no trimming) so the Form row matches those formulas.
-  // Customers ticked "Consignment price" in Form: Customer Baru.
-  var consignNames = {};
-  readTable_(ss.getSheetByName(TAB.CUSTOMER_FORM)).forEach(function (r) {
-    if (isTrue_(r[PRICE_TIER_HEADER])) consignNames[String(r['Nama Syarikat'] || '').trim().toUpperCase()] = true;
-  });
-
-  var debtors = [];
-  readTable_(ss.getSheetByName(TAB.CUSTOMER)).forEach(function (r) {
-    var name = String(r['Nama Syarikat'] || '');
-    if (!name.trim()) return;
-    if (String(r['Status'] || '').trim().toLowerCase() === 'closed') return;
-    debtors.push({ code: name, name: name, shop: String(r['Nama Kedai'] || ''),
-      tier: consignNames[name.trim().toUpperCase()] ? 'consign' : 'cash' });
-  });
-  debtors.sort(function (a, b) { return a.name.trim().localeCompare(b.name.trim()); });
-
   var items = readTable_(ss.getSheetByName(TAB.ITEMS))
     .filter(function (r) { return r.code && isTrue_(r.active); })
     .map(function (r) {
-      return {
-        code: String(r.code), name: String(r.name),
-        price_consign: num_(r.price_consign), price_cash: num_(r.price_cash),
-        form_name: String(r.form_name || '')
-      };
+      return { code: String(r.code), name: String(r.name),
+        price_consign: num_(r.price_consign), price_cash: num_(r.price_cash) };
     });
 
-  // Latest known shelf expiry per customer per item, from the Form rows.
-  // The app pre-fills these so reps don't leave "Exp:" blank (a blank would
-  // blank that item in the Last Visit tab).
-  var lastExp = lastExpiries_(ss, items);
-  debtors.forEach(function (d) { d.exp = lastExp[d.name] || {}; });
+  // Shelf stock per customer: { C0001: { stock: {ORI: 5}, exp: {ORI: '2027-01-31'} } }
+  var shelf = {};
+  readTable_(ss.getSheetByName(TAB.STOCK)).forEach(function (r) {
+    var id = String(r.customer_id || ''), code = String(r.item_code || '');
+    if (!id || !code) return;
+    var s = shelf[id] = shelf[id] || { stock: {}, exp: {} };
+    s.stock[code] = num_(r.qty);
+    var iso = toIsoDate_(r.expiry_date);
+    if (iso) s.exp[code] = iso;
+  });
+
+  var debtors = [];
+  readTable_(ss.getSheetByName(TAB.CUSTOMERS)).forEach(function (r) {
+    var id = String(r.customer_id || '').trim(), name = String(r.name || '').trim();
+    if (!id || !name) return;
+    if (String(r.status || '').trim().toLowerCase() === 'closed') return;
+    var s = shelf[id] || { stock: {}, exp: {} };
+    debtors.push({ code: id, name: name, shop: String(r.shop || '').trim(),
+      area: String(r.area || '').trim(), tier: isTrue_(r.consign_price) ? 'consign' : 'cash',
+      stock: s.stock, exp: s.exp });
+  });
+  debtors.sort(function (a, b) { return a.name.localeCompare(b.name); });
 
   var agents = readTable_(ss.getSheetByName(TAB.AGENTS))
     .filter(function (r) { return r.name && isTrue_(r.active); })
@@ -256,7 +236,7 @@ function bootstrap_() {
 
   var settings = {};
   readTable_(ss.getSheetByName(TAB.SETTINGS)).forEach(function (r) {
-    if (r.key) settings[String(r.key)] = String(r.value == null ? '' : r.value);
+    if (r.key && r.key !== 'migrated_at') settings[String(r.key)] = String(r.value == null ? '' : r.value);
   });
 
   return { ok: true, debtors: debtors, items: items, agents: agents, settings: settings,
@@ -281,7 +261,7 @@ function submitDocs_(docs) {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var docsSheet = ss.getSheetByName(TAB.DOCS);
     var existing = existingDocs_(docsSheet);          // uuid → doc_no
-    var itemMap = itemMap_(ss);                       // item code → Items row
+    var stock = new StockBook_(ss);
     var results = [];
 
     docs.forEach(function (doc) {
@@ -292,11 +272,12 @@ function submitDocs_(docs) {
           return;
         }
         var d = validateDoc_(doc);
+        d.debtor_code = stock.customerId(d.debtor_code, d.debtor_name);
         var docNo = nextDocNo_(ss, d.doc_type);
-        // Write order: lines, Form row, then the Docs row last. The Docs row
+        // Write order: lines, stock, then the Docs row last. The Docs row
         // is the "committed" marker used for duplicate checks.
         writeLines_(ss, docNo, d);
-        appendFormRow_(ss, docNo, d, itemMap);
+        stock.apply(docNo, d);
         writeDoc_(docsSheet, docNo, d);
         SpreadsheetApp.flush();
         existing[uuid] = docNo;
@@ -346,7 +327,7 @@ function validateDoc_(doc) {
     doc_type: doc.doc_type,
     datetime: when,
     agent: String(doc.agent),
-    debtor_code: String(doc.debtor_code || doc.debtor_name),
+    debtor_code: String(doc.debtor_code || ''),
     debtor_name: String(doc.debtor_name),
     shop_name: String(doc.shop_name || ''),
     remarks: String(doc.remarks || ''),
@@ -376,7 +357,6 @@ function nextDocNo_(ss, docType) {
     var prefix = String(values[i][1] || docType);
     var next = Number(values[i][2]) || 1;
     if (String(values[i][3]) !== period) next = 1; // new month → restart at 1
-    // (Sheets may store the period as the number 2511; String() above still matches.)
     sh.getRange(i + 1, 3, 1, 2).setValues([[next + 1, period]]);
     return prefix + '-' + period + '-' + ('000' + next).slice(-4);
   }
@@ -397,60 +377,64 @@ function writeLines_(ss, docNo, d) {
 function writeDoc_(sh, docNo, d) {
   sh.appendRow([d.uuid, docNo, d.doc_type, d.datetime, d.agent, d.debtor_code, d.debtor_name,
     d.shop_name, d.total_qty, d.total_amount, d.remarks, d.gps_lat, d.gps_lng, d.printed,
-    d.temp_no, new Date(), d.price_tier]);
+    d.temp_no, new Date(), d.price_tier, 'app']);
 }
 
 /**
- * Appends one row to "Form: Sales Record" in the layout the Google Form used,
- * so the existing Status / Last Visit / Top Sales / Sales Customer formulas
- * keep working. Columns are found by header name.
- *   Cash Sale (CS):       "Cash: X" = qty sold,  "Exp: X" = expiry entered
- *   Consignment Note (CN): "Cash: X" = 0,         "Exp: X" = expiry of stock left
- * Items without a Form column (e.g. Kuih Bangkit) go into Catatan as text.
+ * The Stock tab, loaded once per submit batch.
+ *   CONSIGN adds to the shelf, SOLD and RETURN_EXPIRED take away.
+ *   A line's expiry date (not of a return) becomes the shelf's latest expiry.
+ * "OTHER" items typed on the spot, and customers not in Customers, are not tracked.
  */
-function appendFormRow_(ss, docNo, d, itemMap) {
-  var sh = ss.getSheetByName(TAB.FORM);
-  if (!sh) throw new Error('Tab "' + TAB.FORM + '" not found');
-  var headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0]
-    .map(function (h) { return String(h).trim(); });
-  var row = headers.map(function () { return ''; });
-  function set(header, value) {
-    var i = headers.indexOf(header);
-    if (i >= 0) row[i] = value;
-    return i >= 0;
-  }
-
-  set('Timestamp', d.datetime);
-  set('Email address', ''); // agents left this blank in the Form
-  set('Agent', d.agent);
-  set('Nama Syarikat', d.debtor_name);
-  set('Nama Kedai', d.shop_name);
-  // Every product column gets 0, like the Form did.
-  headers.forEach(function (h, i) { if (h.indexOf('Cash: ') === 0) row[i] = 0; });
-
-  var extras = [];
-  var mainType = d.doc_type === 'CS' ? 'SOLD' : 'CONSIGN';
-  d.lines.forEach(function (l) {
-    if (l.line_type !== mainType) return;
-    var item = itemMap[l.item_code];
-    var formName = item && item.form_name ? String(item.form_name).trim() : '';
-    var qty = d.doc_type === 'CS' ? l.qty : 0;
-    if (formName && headers.indexOf('Cash: ' + formName) >= 0) {
-      set('Cash: ' + formName, qty);
-      if (l.expiry) set('Exp: ' + formName, l.expiry);
-    } else {
-      extras.push(l.item_name + ' - ' + l.qty +
-        (l.expiry ? ' (' + Utilities.formatDate(l.expiry, TZ, 'dd/MM/yyyy') + ')' : ''));
-    }
-  });
-
-  var note = '[' + docNo + ']';
-  if (d.remarks) note += ' ' + d.remarks;
-  if (extras.length) note += '\n' + extras.join('\n');
-  set('Catatan', note);
-
-  sh.appendRow(row);
+function StockBook_(ss) {
+  this.ss = ss;
+  this.sh = ss.getSheetByName(TAB.STOCK);
+  var n = this.sh.getLastRow() - 1;
+  this.rows = n > 0 ? this.sh.getRange(2, 1, n, HEAD.STOCK.length).getValues() : [];
+  this.index = {};
+  for (var i = 0; i < this.rows.length; i++) this.index[this.rows[i][0] + '|' + this.rows[i][2]] = i;
+  this.customers = null;
 }
+
+/** The customer_id for a document: the code sent by the app if it is a known id, else a name match. */
+StockBook_.prototype.customerId = function (code, name) {
+  if (!this.customers) {
+    var ids = {}, names = {};
+    readTable_(this.ss.getSheetByName(TAB.CUSTOMERS)).forEach(function (r) {
+      var id = String(r.customer_id || '').trim();
+      if (!id) return;
+      ids[id] = true;
+      [r.name, r.shop, r.outlet_name].forEach(function (x) {
+        var k = normName_(x);
+        if (k && !names[k]) names[k] = id;
+      });
+    });
+    this.customers = { ids: ids, names: names };
+  }
+  code = String(code || '').trim();
+  if (this.customers.ids[code]) return code;
+  return this.customers.names[normName_(name)] || this.customers.names[normName_(code)] || code;
+};
+
+StockBook_.prototype.apply = function (docNo, d) {
+  if (!this.customers || !this.customers.ids[d.debtor_code]) return;
+  var self = this, now = new Date();
+  d.lines.forEach(function (l) {
+    if (!l.item_code || l.item_code === 'OTHER') return;
+    var k = d.debtor_code + '|' + l.item_code;
+    var i = self.index[k];
+    if (i == null) {
+      self.rows.push([d.debtor_code, d.debtor_name, l.item_code, l.item_name, 0, '', now, docNo]);
+      i = self.index[k] = self.rows.length - 1;
+    }
+    var row = self.rows[i];
+    row[4] = num_(row[4]) + STOCK_SIGN[l.line_type] * l.qty;
+    if (l.expiry && l.line_type !== 'RETURN_EXPIRED') row[5] = l.expiry;
+    row[6] = now;
+    row[7] = docNo;
+    self.sh.getRange(i + 2, 1, 1, HEAD.STOCK.length).setValues([row]);
+  });
+};
 
 /* ======================================================================
  * Records: every transaction, for the app's "All records" view
@@ -458,11 +442,9 @@ function appendFormRow_(ss, docNo, d, itemMap) {
 
 /**
  * GET ?action=records&key=K&from=YYYY-MM-DD&to=YYYY-MM-DD&agent=&q=&type=
- *   type: '' (all) | CS | CN | FORM
- *   q: text to find in customer / shop name or document number
- * Returns app documents (Docs + DocLines) and the older Google Form visits
- * (Form: Sales Record rows not written by this app), newest first.
- * Default range: the last 7 days. At most RECORDS_LIMIT records.
+ *   type: '' (all) | CS | CN | FORM (older Google Form visits)
+ *   q: text to find in customer / shop name, customer id or document number
+ * Newest first. Default range: the last 7 days. At most RECORDS_LIMIT records.
  */
 function listRecords_(p) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -472,76 +454,278 @@ function listRecords_(p) {
   var agent = String(p.agent || '').trim().toLowerCase();
   var q = String(p.q || '').trim().toUpperCase();
   var type = String(p.type || '').toUpperCase();
+
   var out = [];
-
-  function wanted(dt, ag, words) {
-    if (!dt || dt < start || dt >= end) return false;
-    if (agent && String(ag).trim().toLowerCase() !== agent) return false;
-    return !q || words.toUpperCase().indexOf(q) >= 0;
-  }
-
-  // 1) Documents made with the app
-  if (type !== 'FORM') {
-    var linesByDoc = {};
-    readTable_(ss.getSheetByName(TAB.LINES)).forEach(function (l) {
-      (linesByDoc[l.doc_no] = linesByDoc[l.doc_no] || []).push({
-        item_code: String(l.item_code), item_name: String(l.item_name), qty: num_(l.qty),
-        unit_price: num_(l.unit_price), amount: num_(l.amount),
-        expiry_date: toIsoDate_(l.expiry_date), line_type: String(l.line_type)
-      });
+  readTable_(ss.getSheetByName(TAB.DOCS)).forEach(function (r) {
+    var dt = toDate_(r.datetime);
+    if (!dt || dt < start || dt >= end) return;
+    if (type && String(r.doc_type) !== type) return;
+    if (agent && String(r.agent).trim().toLowerCase() !== agent) return;
+    if (q && [r.debtor_name, r.shop_name, r.debtor_code, r.doc_no, r.temp_no].join(' ').toUpperCase().indexOf(q) < 0) return;
+    var isForm = String(r.doc_type) === 'FORM';
+    out.push({
+      id: String(r.uuid), source: isForm ? 'form' : 'app', doc_type: String(r.doc_type),
+      doc_no: String(r.doc_no), temp_no: String(r.temp_no || ''),
+      datetime: dt.toISOString(), agent: String(r.agent), debtor_code: String(r.debtor_code || ''),
+      debtor_name: String(r.debtor_name), shop_name: String(r.shop_name || ''),
+      remarks: String(r.remarks || ''), total_qty: num_(r.total_qty),
+      total_amount: isForm || r.total_amount === '' ? null : num_(r.total_amount),
+      price_tier: String(r.price_tier || ''), lines: []
     });
-    readTable_(ss.getSheetByName(TAB.DOCS)).forEach(function (r) {
-      var dt = toDate_(r.datetime);
-      if (type && String(r.doc_type) !== type) return;
-      if (!wanted(dt, r.agent, [r.debtor_name, r.shop_name, r.doc_no, r.temp_no].join(' '))) return;
-      out.push({
-        id: String(r.uuid), source: 'app', doc_type: String(r.doc_type), doc_no: String(r.doc_no),
-        temp_no: String(r.temp_no || ''), datetime: dt.toISOString(), agent: String(r.agent),
-        debtor_name: String(r.debtor_name), shop_name: String(r.shop_name || ''),
-        remarks: String(r.remarks || ''), total_qty: num_(r.total_qty), total_amount: num_(r.total_amount),
-        price_tier: String(r.price_tier || ''), lines: linesByDoc[r.doc_no] || []
-      });
-    });
-  }
-
-  // 2) Older visits recorded with the Google Form
-  if (!type || type === 'FORM') {
-    var sh = ss.getSheetByName(TAB.FORM);
-    var values = sh && sh.getLastRow() > 1 ? sh.getDataRange().getValues() : [[]];
-    var h = values[0].map(function (x) { return String(x).trim(); });
-    var col = function (name) { return h.indexOf(name); };
-    var cTime = col('Timestamp'), cAgent = col('Agent'), cName = col('Nama Syarikat'),
-      cShop = col('Nama Kedai'), cNote = col('Catatan');
-    var products = []; // [ [name, qtyCol, expCol] ]
-    h.forEach(function (x, i) { if (x.indexOf('Cash: ') === 0) products.push([x.slice(6), i, col('Exp: ' + x.slice(6))]); });
-    for (var i = 1; i < values.length; i++) {
-      var v = values[i];
-      var note = String(v[cNote] || '');
-      if (/^\[(CS|CN)-\d{4}-\d{4}\]/.test(note)) continue; // written by this app: already in Docs
-      var dt2 = toDate_(v[cTime]);
-      if (!wanted(dt2, v[cAgent], [v[cName], v[cShop]].join(' '))) continue;
-      var lines = [];
-      products.forEach(function (pr) {
-        var qty = num_(v[pr[1]]);
-        var exp = pr[2] >= 0 ? toIsoDate_(v[pr[2]]) : '';
-        if (qty > 0 || exp) lines.push({ item_code: '', item_name: pr[0], qty: qty, unit_price: 0, amount: 0, expiry_date: exp, line_type: 'FORM' });
-      });
-      out.push({
-        id: 'form-' + (i + 1), source: 'form', doc_type: 'FORM', doc_no: '', temp_no: '',
-        datetime: dt2.toISOString(), agent: String(v[cAgent] || ''), debtor_name: String(v[cName] || ''),
-        shop_name: String(v[cShop] || ''), remarks: note,
-        total_qty: lines.reduce(function (s, l) { return s + l.qty; }, 0), total_amount: null,
-        price_tier: '', lines: lines
-      });
-    }
-  }
+  });
 
   out.sort(function (a, b) { return a.datetime < b.datetime ? 1 : a.datetime > b.datetime ? -1 : 0; });
+  var truncated = out.length > RECORDS_LIMIT;
+  out = out.slice(0, RECORDS_LIMIT);
+
+  var byNo = {};
+  out.forEach(function (r) { byNo[r.doc_no] = r; });
+  var sh = ss.getSheetByName(TAB.LINES);
+  if (out.length && sh.getLastRow() > 1) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, HEAD.LINES.length).getValues().forEach(function (l) {
+      var rec = byNo[String(l[0])];
+      if (!rec) return;
+      rec.lines.push({ item_code: String(l[1]), item_name: String(l[2]), qty: num_(l[3]),
+        unit_price: num_(l[4]), amount: num_(l[5]), expiry_date: toIsoDate_(l[6]),
+        line_type: String(l[7]) });
+    });
+  }
   return {
-    ok: true, records: out.slice(0, RECORDS_LIMIT), truncated: out.length > RECORDS_LIMIT,
+    ok: true, records: out, truncated: truncated,
     from: Utilities.formatDate(start, TZ, 'yyyy-MM-dd'),
     to: Utilities.formatDate(new Date(end.getTime() - 864e5), TZ, 'yyyy-MM-dd')
   };
+}
+
+/* ======================================================================
+ * Migration from the old sheets (run once, from the editor)
+ * ==================================================================== */
+
+/**
+ * Fills this database from:
+ *   - "Customer Master" (LISTING OUTLET & QTY): customers, opening shelf stock and expiry
+ *   - the old TSI Food DB: Items, Agents, Settings, Counters, the app's Docs/DocLines,
+ *     and every older Google Form visit in "Form: Sales Record" (as FORM documents).
+ * Safe to run again (e.g. on switch-over day to pick up the latest visits) as long
+ * as no phone has sent a document to this database yet; after that it refuses,
+ * so live data is never wiped. Logs a summary.
+ */
+function migrateFromOld() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  setup();
+  // Documents from the app, except the smoke test's (test-api.sh, uuid "test-…").
+  var live = readTable_(ss.getSheetByName(TAB.DOCS)).filter(function (r) {
+    return r.source === 'app' && String(r.uuid).indexOf('test-') !== 0;
+  });
+  if (live.length) {
+    throw new Error('Not migrated: this database already has ' + live.length +
+      ' document(s) sent by the app. Migrating again would overwrite live data.');
+  }
+  var old = SpreadsheetApp.openById(OLD_DB_ID);
+  var master = SpreadsheetApp.openById(MASTER_ID).getSheetByName(MASTER_TAB);
+  if (!master) throw new Error('Tab "' + MASTER_TAB + '" not found in the customer master sheet');
+  var report = [];
+
+  // 1) Items: the old Items tab as it is, plus products that only appear in Customer Master.
+  var items = table_(old.getSheetByName('Items'), HEAD.ITEMS);
+  if (!items.length) items = SEED.ITEMS.slice();
+  var mv = master.getDataRange().getValues();
+  var mh = mv[0].map(function (h) { return String(h).trim(); });
+  var productCols = {}; // product name → { qty: col, exp: col }
+  var productOrder = [];
+  mh.forEach(function (h, i) {
+    var m = /^Qty: (.+)$/.exec(h) || /^Last Exp \(Sheet 1\): (.+)$/.exec(h);
+    if (!m) return;
+    var name = m[1].split(' / ')[0].trim();
+    if (!productCols[name]) { productCols[name] = {}; productOrder.push(name); }
+    productCols[name][h.indexOf('Qty: ') === 0 ? 'qty' : 'exp'] = i;
+  });
+  var codeOf = {}; // product name (upper) → item code
+  items.forEach(function (it) {
+    if (it[5]) codeOf[String(it[5]).trim().toUpperCase()] = it[0];
+    codeOf[String(it[1]).trim().toUpperCase()] = it[0];
+  });
+  var added = [];
+  productOrder.forEach(function (name) {
+    if (codeOf[name.toUpperCase()]) return;
+    var code = newItemCode_(name, items);
+    items.push([code, name, 4.80, 4.50, true, name]);
+    codeOf[name.toUpperCase()] = code;
+    added.push(code + ' = ' + name);
+  });
+  if (added.length) report.push('New items, CHECK THEIR NAMES AND PRICES in Items: ' + added.join(', '));
+  var itemName = {};
+  items.forEach(function (it) { itemName[it[0]] = it[1]; });
+
+  // 2) Customers and opening stock from Customer Master.
+  var get = function (r, h) { var i = mh.indexOf(h); return i < 0 ? '' : r[i]; };
+  var customers = [], stock = [], firstId = {}, nameToId = {}, looseToId = {};
+  mv.slice(1).forEach(function (r) {
+    var id = String(get(r, 'Customer ID')).trim();
+    var name = String(get(r, 'Registered Name') || get(r, 'Business Name') || get(r, 'Name in Outlet Listing')).trim();
+    if (!id || !name) return;
+    var notes = [];
+    if (String(get(r, 'Match Status')).trim() === 'Sheet 1 only') notes.push('Review: not in the outlet listing');
+    if (String(get(r, 'Match Confidence')).trim() === 'Review') notes.push('Review: check match');
+    var key = name.toUpperCase();
+    if (firstId[key]) notes.push('Review: same name as ' + firstId[key]);
+    else firstId[key] = id;
+    if (get(r, 'Review Notes')) notes.push(String(get(r, 'Review Notes')));
+    if (get(r, 'Changed from Sheet 1')) notes.push(String(get(r, 'Changed from Sheet 1')));
+    customers.push([id, name, String(get(r, 'Business Name')).trim(),
+      String(get(r, 'Name in Outlet Listing')).trim(), String(get(r, 'Business Type')),
+      String(get(r, 'Phone (WhatsApp)')), String(get(r, 'Agent')), String(get(r, 'Area')),
+      String(get(r, 'Outlet Status') || 'Active'), false, String(get(r, 'Payment Terms')),
+      String(get(r, 'Display')), String(get(r, 'Google Maps Link')), String(get(r, 'Other Maps Link')),
+      toDate_(get(r, 'Registered On')) || '', notes.join('; ')]);
+    [name, get(r, 'Business Name'), get(r, 'Name in Outlet Listing')].forEach(function (n) {
+      var k = normName_(n), lk = looseName_(n);
+      if (k && !nameToId[k]) nameToId[k] = id;
+      if (lk && !looseToId[lk]) looseToId[lk] = id;
+    });
+    productOrder.forEach(function (pname) {
+      var pc = productCols[pname];
+      var qty = pc.qty == null ? 0 : num_(r[pc.qty]);
+      var exp = pc.exp == null ? '' : toIsoDate_(r[pc.exp]);
+      if (!qty && !exp) return;
+      var code = codeOf[pname.toUpperCase()];
+      stock.push([id, name, code, itemName[code], qty, exp ? parseDate_(exp) : '', new Date(), 'OPENING']);
+    });
+  });
+  report.push(customers.length + ' customers, ' + stock.length + ' opening stock rows');
+  // Exact name match first, then a looser one ("NIBONG MAKMUR ENTERPRISE" = "NIBONG MAKMUR").
+  var idOf = function (a, b) {
+    return nameToId[normName_(a)] || nameToId[normName_(b)] || looseToId[looseName_(a)] || looseToId[looseName_(b)] || '';
+  };
+
+  // 3) The app's documents so far (old Docs / DocLines).
+  var docs = [], lines = [], unmatched = {};
+  table_(old.getSheetByName('Docs'), HEAD.DOCS).forEach(function (d) {
+    var id = idOf(d[5], d[6]);
+    if (!id) unmatched[String(d[6]).trim()] = true;
+    d[5] = id;
+    d[17] = 'import-app';
+    docs.push(d);
+  });
+  var nApp = docs.length;
+  table_(old.getSheetByName('DocLines'), HEAD.LINES).forEach(function (l) { lines.push(l); });
+
+  // 4) Older Google Form visits → FORM documents. Rows written by the app ("[CS-…]") are already in Docs.
+  var form = old.getSheetByName('Form: Sales Record');
+  var fv = form && form.getLastRow() > 1 ? form.getDataRange().getValues() : [[]];
+  var fh = fv[0].map(function (h) { return String(h).trim(); });
+  var fc = function (h) { return fh.indexOf(h); };
+  var formProducts = []; // [ code, name, cashCol, expCol ]
+  fh.forEach(function (h, i) {
+    if (h.indexOf('Cash: ') !== 0) return;
+    var pname = h.slice(6);
+    var code = codeOf[pname.toUpperCase()] || 'OTHER';
+    formProducts.push([code, code === 'OTHER' ? pname : itemName[code], i, fc('Exp: ' + pname)]);
+  });
+  for (var i = 1; i < fv.length; i++) {
+    var v = fv[i];
+    var note = String(v[fc('Catatan')] || '');
+    if (/^\[(CS|CN)-\d{4}-\d{4}\]/.test(note)) continue;
+    var when = toDate_(v[fc('Timestamp')]);
+    var cname = String(v[fc('Nama Syarikat')] || '').trim();
+    if (!when || !cname) continue;
+    var docNo = 'F-' + ('0000' + (i + 1)).slice(-5); // F- + row number in the old Form tab
+    var qtyTotal = 0;
+    formProducts.forEach(function (p) {
+      var qty = num_(v[p[2]]);
+      var exp = p[3] >= 0 ? toIsoDate_(v[p[3]]) : '';
+      if (!qty && !exp) return;
+      qtyTotal += qty;
+      lines.push([docNo, p[0], p[1], qty, '', '', exp ? parseDate_(exp) : '', 'FORM']);
+    });
+    var cid = idOf(cname, v[fc('Nama Kedai')]);
+    if (!cid) unmatched[cname] = true;
+    docs.push(['form-' + (i + 1), docNo, 'FORM', when, String(v[fc('Agent')] || ''), cid, cname,
+      String(v[fc('Nama Kedai')] || '').trim(), qtyTotal, '', note, '', '', 0, '', when, '', 'import-form']);
+  }
+  report.push((docs.length - nApp) + ' Google Form visits, ' + nApp + ' app documents, ' + lines.length + ' lines');
+  var un = Object.keys(unmatched);
+  if (un.length) report.push(un.length + ' customer names in old transactions are not in Customer Master (kept by name, no customer_id): ' + un.slice(0, 40).join(' | ') + (un.length > 40 ? ' …' : ''));
+
+  // 5) Agents, Settings, Counters: copied from the old database when it has them.
+  var agents = table_(old.getSheetByName('Agents'), HEAD.AGENTS);
+  var settings = table_(old.getSheetByName('Settings'), HEAD.SETTINGS);
+  var counters = table_(old.getSheetByName('Counters'), HEAD.COUNTERS);
+  settings = (settings.length ? settings : SEED.SETTINGS.slice()).filter(function (s) { return s[0] !== 'migrated_at'; });
+  settings.push(['migrated_at', new Date()]);
+
+  // 6) Write everything (replaces the data rows of each tab).
+  docs.sort(function (a, b) { return (toDate_(a[3]) || 0) - (toDate_(b[3]) || 0); });
+  writeTable_(ss, TAB.ITEMS, HEAD.ITEMS, items);
+  writeTable_(ss, TAB.CUSTOMERS, HEAD.CUSTOMERS, customers);
+  writeTable_(ss, TAB.STOCK, HEAD.STOCK, stock);
+  writeTable_(ss, TAB.DOCS, HEAD.DOCS, docs);
+  writeTable_(ss, TAB.LINES, HEAD.LINES, lines);
+  writeTable_(ss, TAB.AGENTS, HEAD.AGENTS, agents.length ? agents : SEED.AGENTS);
+  writeTable_(ss, TAB.SETTINGS, HEAD.SETTINGS, settings);
+  writeTable_(ss, TAB.COUNTERS, HEAD.COUNTERS, counters.length ? counters : SEED.COUNTERS);
+  // Tick boxes for consign_price (only on real rows: an unticked box counts as a filled row).
+  if (customers.length) ss.getSheetByName(TAB.CUSTOMERS).getRange(2, 10, customers.length, 1).insertCheckboxes();
+
+  var msg = 'Migration done.\n' + report.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+
+/** Data rows of an old tab, in the given header order (missing columns → ''). */
+function table_(sh, headers) {
+  if (!sh || sh.getLastRow() < 2) return [];
+  var v = sh.getDataRange().getValues();
+  var h = v[0].map(function (x) { return String(x).trim(); });
+  return v.slice(1).filter(function (r) { return String(r[0]).trim() !== ''; }).map(function (r) {
+    return headers.map(function (name) { var i = h.indexOf(name); return i < 0 ? '' : r[i]; });
+  });
+}
+
+/** Replaces the data rows (row 2 down) of a tab. */
+function writeTable_(ss, name, headers, rows) {
+  var sh = ss.getSheetByName(name);
+  sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+  var n = sh.getLastRow() - 1;
+  if (n > 0) sh.getRange(2, 1, n, Math.max(sh.getLastColumn(), headers.length)).clearContent();
+  if (rows.length) sh.getRange(2, 1, rows.length, headers.length).setValues(rows);
+}
+
+/** A short unused item code from a product name: "Sweet Onion" → "SWO", "KBO" → "KBO". */
+function newItemCode_(name, items) {
+  var used = {};
+  items.forEach(function (it) { used[it[0]] = true; });
+  var words = name.toUpperCase().replace(/[^A-Z0-9 ]/g, '').split(/\s+/).filter(Boolean);
+  var code = words.length === 1 ? words[0].slice(0, 3) : words[0].slice(0, 2) + words[1].charAt(0);
+  var base = code, n = 2;
+  while (used[code]) code = base + n++;
+  return code;
+}
+
+/* ======================================================================
+ * Helpers
+ * ==================================================================== */
+
+/** Name key for matching: upper case, letters and digits only. */
+function normName_(s) {
+  return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/** Looser name key: also ignores words like ENTERPRISE, SDN BHD, TRADING. */
+function looseName_(s) {
+  return normName_(String(s || '').toUpperCase().replace(/\b(ENTERPRISE|ENT|SDN|BHD|TRADING|RESOURCES|PLT)\b/g, ' '));
+}
+
+/** Date cell, "yyyy-mm-dd" or "dd/mm/yyyy" text → "yyyy-mm-dd"; anything else → "". */
+function toIsoDate_(v) {
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    return isNaN(v.getTime()) ? '' : Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
+  }
+  var s = String(v || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+  if (!m) return '';
+  return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
 }
 
 /** Date cell, or "dd/mm/yyyy[ hh:mm[:ss]]" text → Date. Anything else → null. */
@@ -550,47 +734,6 @@ function toDate_(v) {
   var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(String(v || '').trim());
   if (!m) return null;
   return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
-}
-
-/* ======================================================================
- * Helpers
- * ==================================================================== */
-
-/**
- * { "Nama Syarikat": { ORI: "2027-06-18", CUR: "2027-07-30", ... } }
- * Rows are in time order, so a later non-blank "Exp:" overwrites an earlier one.
- */
-function lastExpiries_(ss, items) {
-  var sh = ss.getSheetByName(TAB.FORM);
-  if (!sh || sh.getLastRow() < 2) return {};
-  var values = sh.getDataRange().getValues();
-  var headers = values[0].map(function (h) { return String(h).trim(); });
-  var nameCol = headers.indexOf('Nama Syarikat');
-  var cols = []; // [ [columnIndex, itemCode], ... ]
-  items.forEach(function (it) {
-    var i = it.form_name ? headers.indexOf('Exp: ' + it.form_name) : -1;
-    if (i >= 0) cols.push([i, it.code]);
-  });
-  var out = {};
-  for (var r = 1; r < values.length; r++) {
-    var name = String(values[r][nameCol] || '');
-    if (!name) continue;
-    cols.forEach(function (c) {
-      var iso = toIsoDate_(values[r][c[0]]);
-      if (iso) (out[name] = out[name] || {})[c[1]] = iso;
-    });
-  }
-  return out;
-}
-
-/** Date cell or "dd/mm/yyyy" text → "yyyy-mm-dd"; anything else → "". */
-function toIsoDate_(v) {
-  if (v instanceof Date || Object.prototype.toString.call(v) === '[object Date]') {
-    return isNaN(v.getTime()) ? '' : Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
-  }
-  var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v || '').trim());
-  if (!m) return '';
-  return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
 }
 
 /** Returns rows of a tab as objects keyed by the (trimmed) header text. */
@@ -615,19 +758,11 @@ function existingDocs_(sh) {
   return map;
 }
 
-function itemMap_(ss) {
-  var map = {};
-  readTable_(ss.getSheetByName(TAB.ITEMS)).forEach(function (r) {
-    if (r.code) map[String(r.code)] = r;
-  });
-  return map;
-}
-
 /** "2027-04-12" → Date at local midnight (Malaysia). Blank → null. */
 function parseDate_(s) {
   if (!s) return null;
   var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
-  if (!m) throw new Error('Bad expiry date: ' + s + ' (use YYYY-MM-DD)');
+  if (!m) throw new Error('Bad date: ' + s + ' (use YYYY-MM-DD)');
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
 }
 

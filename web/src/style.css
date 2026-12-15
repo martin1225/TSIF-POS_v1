@@ -114,3 +114,5 @@ main { padding: 10px; }
 .record { cursor: pointer; }
 .record .lines { border-top: 1px dashed #d1d5db; margin-top: 8px; padding-top: 6px; cursor: default; }
 .record .lines .row { margin-top: 4px; flex-wrap: nowrap; font-size: 14px; }
+.shelf { color: var(--muted); font-weight: 400; font-size: 13px; }
+small.area { color: var(--muted); font-size: 12px; letter-spacing: .02em; }

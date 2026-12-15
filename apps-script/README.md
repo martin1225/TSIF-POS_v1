@@ -1,74 +1,71 @@
-# Apps Script backend (Google Sheet API)
+# Apps Script backend: the TSI Sales database
 
-`Code.gs` turns your **Sales Record** Google Sheet into a small JSON API for the
-sales PWA. It replaces the Google Form "Sales Record". Your existing tabs keep working.
+`Code.gs` turns a Google Sheet, the **TSI Sales DB** owned by hq@tsifood.co, into a small
+JSON API for the sales PWA. The sheet *is* the database: every tab is owned by this script.
 
-## What it does to your sheet
+## Tabs
 
-| Tab | What happens |
-|---|---|
-| `Customer` | **Read only.** The app's customer list = `Nama Syarikat` + `Nama Kedai`; rows with Status `Closed` are hidden. (This tab is `=UNIQUE('Form: Customer Baru'!A:V)`, so new customers come from the "Customer Baru" Google Form.) |
-| `Form: Customer Baru` | **One added column:** `Consignment price` (tick box, see below). Nothing else is written. |
-| `Form: Sales Record` | **One row appended per document**, same layout as the Form. Cash Sale → `Cash: X` = qty sold. Consignment Note → `Cash: X` = 0. `Exp: X` = expiry date entered. `Catatan` = `[DOC-NO] remarks` + any "Lain-lain" items. `Email address` left blank. |
-| `Items` *(new)* | `code, name, price_consign, price_cash, active, form_name`. **Edit prices here.** `form_name` must match the Form column name (e.g. `Sambal Kering` for `Cash: Sambal Kering`). Add new products here. If a product has no Form column, leave `form_name` blank and it goes into Catatan. |
-| `Docs` *(new)* | One row per document (uuid, doc_no, type, date, agent, debtor, totals, GPS, temp_no, price_tier…). |
-| `DocLines` *(new)* | One row per line: `CONSIGN`, `SOLD` or `RETURN_EXPIRED` (expired pulled back, RM0). |
-| `Counters` *(new)* | Running numbers `CN-YYMM-0001`, `CS-YYMM-0001`, restart every month. Don't edit while reps are syncing. |
-| `Agents` *(new)* | `name, initial, active`. Add/disable reps here. The initial is used for offline temporary numbers. |
-| `Settings` *(new)* | Receipt header and footer (company name, SSM no., address, phone, email). |
+| Tab | What it holds | Who edits |
+|---|---|---|
+| `Customers` | One row per customer. `customer_id` (C0001…) is the key. Also: name, shop, outlet name, type, phone, agent, area, `status` (Active / **Closed** = hidden in the app), `consign_price` tick box, payment terms, display, maps links, `notes` (migration "Review:" flags). | **HQ.** To add a customer, add a row with the next free id. |
+| `Items` | `code, name, price_consign, price_cash, active, form_name`. **Edit prices here.** `active` FALSE hides an item. | HQ |
+| `Stock` | Consignment stock on each shop's shelf: `qty` and latest `expiry_date` per customer per item. | **The app** keeps it up to date. HQ can correct a number by hand. |
+| `Docs` | One row per transaction. `doc_type` CS / CN (app) or **FORM** (old Google Form visits, imported). `source` = `app`, `import-app` or `import-form`. | The app (don't edit) |
+| `DocLines` | Item lines: `CONSIGN`, `SOLD`, `RETURN_EXPIRED` (expired pulled back, RM0) or `FORM` (imported). | The app |
+| `Counters` | Running numbers `CN-YYMM-0001`, `CS-YYMM-0001`, restart monthly. | Don't edit while reps are syncing |
+| `Agents` | `name, initial, active`. The initial is used for offline temporary numbers. | HQ |
+| `Settings` | Receipt header and footer. | HQ |
 
-Every other tab (Status, Route, Cash, Last Visit, Top Sales, Sales Customer) is not touched.
+**How stock moves.** A Consignment Note **adds** the packs left. A Cash Sale **takes away** the packs
+sold. Expired stock returned **takes away** too. The expiry date entered on a visit becomes the
+shelf's latest expiry, and the app pre-fills it next time. Items typed under "Other items" are not tracked.
 
-## Deploy (about 10 minutes, one time)
+**Price tier.** Tick `consign_price` for shops that pay the consignment price on Cash Sales. The
+rep can still switch per bill. Consignment Notes always use the consignment price.
 
-1. Open the Google Sheet → **Extensions → Apps Script**.
-2. Delete what is in `Code.gs` and paste the contents of [`Code.gs`](Code.gs). Save (Ctrl+S).
-3. Click **Project Settings** (gear icon) → tick **Show "appsscript.json" manifest file in editor**.
-   Open `appsscript.json` and replace it with [`appsscript.json`](appsscript.json). Save.
-   (This sets the time zone to Asia/Kuala_Lumpur.)
-4. Back in the editor, choose the function **`setup`** in the toolbar dropdown → **Run**.
-   - Google asks for permission → **Review permissions** → choose your account →
-     "Google hasn't verified this app" → **Advanced → Go to (project) (unsafe)** → **Allow**.
-     (It's your own script; this warning is normal.)
-   - Open **Execution log**: it shows `API key: xxxxxxxx`. **Copy this key.**
-   - The new tabs now exist. Check prices in `Items`.
-5. **Deploy → New deployment** → gear icon → **Web app**.
-   - Description: `v1`
-   - Execute as: **Me**
-   - Who has access: **Anyone**
-   - **Deploy** → copy the **Web app URL** (ends in `/exec`).
-6. Test from any computer with `curl` (Mac/Linux terminal, or Git Bash on Windows):
-   ```bash
-   bash apps-script/test-api.sh "https://script.google.com/macros/s/XXXX/exec" "YOUR_API_KEY"
-   ```
-   You should see `"ok":true` for ping and bootstrap, then `"duplicate":false` and
-   `"duplicate":true` with the **same** `doc_no`. A test row for "0000 Tak Jumpa" appears in
-   `Form: Sales Record`; delete it (and the rows in Docs/DocLines) if you want.
+## Set up the new database (one time, about 15 minutes)
 
-   Quick browser check: open `YOUR_URL?action=ping&key=YOUR_API_KEY`.
+Do all of this **signed in as hq@tsifood.co**, so hq@ owns the sheet and the script.
 
-### Price tier per customer (Consignment price tick box)
+1. **Create the sheet.** Go to sheets.google.com → **Blank spreadsheet**. Name it `TSI Sales DB`.
+2. **Give hq@ access to the two old sheets** (if it doesn't have it yet): the old **TSI Food DB**,
+   and **LISTING OUTLET & QTY** (Customer Master). Viewer access is enough. The migration reads both.
+3. In the new sheet: **Extensions → Apps Script**.
+   - Delete what is in `Code.gs` and paste [`Code.gs`](Code.gs). Save (Ctrl+S).
+   - **Project Settings** (gear icon) → tick **Show "appsscript.json" manifest file in editor**.
+     Open `appsscript.json`, replace it with [`appsscript.json`](appsscript.json), and save.
+4. Choose **`migrateFromOld`** in the toolbar dropdown → **Run**.
+   - Google asks for permission → **Review permissions** → hq@tsifood.co → "Google hasn't verified
+     this app" → **Advanced → Go to (project) (unsafe)** → **Allow**. (It's your own script; this warning is normal.)
+   - It creates all tabs and copies customers, opening stock, items, agents, settings, counters, the
+     app's documents, and **every Google Form visit**. It takes about a minute.
+   - The **Execution log** shows a summary. Check two lines in it:
+     - **New items:** products found only in Customer Master (Tomato, Cheese, Sweet Onion, KBO, KBC,
+       Kuih Bangkit 60g). They get **RM4.80 / RM4.50**. **Fix their names and prices in `Items`.**
+     - **Names not in Customer Master:** old visits to shops that aren't in the master. They stay in
+       the history under the old name, with no customer id.
+5. Choose **`setup`** → **Run**. The Execution log shows `API key: xxxxxxxx`. **Copy this key.**
+6. **Deploy → New deployment** → gear icon → **Web app**: Execute as **Me**, Who has access **Anyone**
+   → **Deploy** → copy the **Web app URL** (ends in `/exec`).
+7. Optional test: `bash apps-script/test-api.sh "URL" "KEY"`. Its test document doesn't block the
+   step below, and the next migration removes it.
+8. **Switch-over day.** Tell reps to send everything (History shows "0 not sent"). Run
+   **`migrateFromOld` once more** to pick up visits made since step 4. Then on each phone, go to
+   **Settings**: paste the new URL and key → **Download / refresh data** → **Save settings**.
 
-Some shops pay the **consignment price** on Cash Sales instead of the cash price.
+Once a phone has sent a real document to the new database, `migrateFromOld` refuses to run, so live
+data can't be overwritten. The old sheets are not changed by any of this. Keep them as an archive.
 
-1. Run **`addPriceTierColumn`** once in the Apps Script editor (same way as `setup`).
-   This adds a `Consignment price` tick-box column at the end of the `Form: Customer Baru` tab
-   (after the last column), all unticked.
-2. Tick the shops that should be billed at the consignment price.
-3. Reps press **Download / refresh data** in the app's Settings.
+### Review after migrating
 
-In the app, a Cash Sale for a ticked shop starts on **Consignment price ★**. The rep can switch
-to **Cash price** for that one bill (or the other way round). The receipt is the same CASH SALE
-bill either way, only the prices differ. The tier used is saved in `Docs` → `price_tier`.
-Consignment Notes always use the consignment price.
-
-The tick sits on the same row as the customer's form answer, so sorting that tab is safe.
-(`Customer` and `Status` are formula tabs, which is why the tick box is not there: a tick next to
-formula output can end up beside the wrong customer.)
+- In `Customers`, filter `notes` for **Review:**
+  - "not in the outlet listing": set `status` to Closed if the shop is gone.
+  - "same name as …": duplicates. Close the extra one.
+- Tick `consign_price` for shops that pay the consignment price.
 
 ### Updating the code later
 
-Paste the new `Code.gs`, then **Deploy → Manage deployments → ✏️ edit → Version: New version → Deploy**.
+Paste the new `Code.gs` into the TSI Sales DB's Apps Script, then **Deploy → Manage deployments → ✏️ edit → Version: New version → Deploy**.
 This keeps the **same URL**. ("New deployment" would create a new URL, and every phone would need it.)
 
 ### Security notes
@@ -83,20 +80,21 @@ This keeps the **same URL**. ("New deployment" would create a new URL, and every
 | Request | Response |
 |---|---|
 | `GET ?action=ping&key=K` | `{ok, time}` |
-| `GET ?action=bootstrap&key=K` | `{ok, debtors:[{code,name,shop}], items:[{code,name,price_consign,price_cash}], agents:[{name,initial}], settings:{...}}` |
+| `GET ?action=bootstrap&key=K` | `{ok, debtors:[{code (customer_id),name,shop,area,tier,stock:{ORI:5},exp:{ORI:"2027-01-31"}}], items:[{code,name,price_consign,price_cash}], agents:[{name,initial}], settings:{...}}` |
 | `GET ?action=records&key=K&from=YYYY-MM-DD&to=YYYY-MM-DD&agent=&type=&q=` | `{ok, records:[…], truncated}` — every transaction, newest first, max 500. Default range: last 7 days. `type`: `CS`, `CN` or `FORM` (old Google Form visits). Used by History → All records. |
 | `POST` (body `text/plain`) `{key, action:"submit", docs:[doc…]}` | `{ok, results:[{uuid, ok, doc_no, duplicate, error}]}` |
 
 A doc looks like this:
 ```json
 { "uuid": "…", "doc_type": "CS", "temp_no": "M-2511251432", "datetime": "2026-11-25T03:30:00Z",
-  "agent": "Martin", "debtor_code": "YIE ENTERPRISE", "debtor_name": "YIE ENTERPRISE",
+  "agent": "Martin", "debtor_code": "C0043", "debtor_name": "YIE ENTERPRISE",
   "shop_name": "…", "remarks": "", "gps_lat": 6.1, "gps_lng": 102.3, "printed": 1,
   "lines": [ { "item_code": "ORI", "item_name": "Original", "qty": 3, "unit_price": 4.5,
                "expiry_date": "2027-04-12", "line_type": "SOLD" } ] }
 ```
 - `line_type`: CS → `SOLD`. CN → `CONSIGN` or `RETURN_EXPIRED`.
-- `item_code: "OTHER"` = a "Lain-lain" item typed on the spot.
+- `item_code: "OTHER"` = an item typed on the spot (not stock-tracked).
+- `debtor_code` should be the `customer_id`; a customer name is matched to its id.
 - The server recalculates the amounts.
 - Sending the same `uuid` twice never writes twice.
 - Each doc in a batch succeeds or fails on its own.
@@ -106,4 +104,4 @@ A doc looks like this:
 ```bash
 node apps-script/test/run-tests.mjs
 ```
-This runs the real `Code.gs` against fake Sheets that use the live sheet's real header rows.
+This runs the real `Code.gs`, including `migrateFromOld`, against fake Sheets that use the real sheets' header rows (`test/fixtures.mjs`).

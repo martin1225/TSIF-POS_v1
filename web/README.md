@@ -19,11 +19,12 @@ Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/a
 4. **History**:
    - **This phone**: documents made on this phone (Today / 7 days / 60 days), sync status, reprint.
    - **All records**: every transaction in the Google Sheet, from all agents: app documents
-     and the older Google Form visits. Filter by dates, agent, type and customer; tap a record
+     and the older Google Form visits (migrated). Filter by dates, agent, type and customer; tap a record
      to see its items, and reprint app documents. Needs internet.
    - The red bar at the top shows Online/Offline and how many documents haven't been sent yet.
 5. Press **Download / refresh data** in Settings after you add customers or change prices in the sheet.
-   The customer list comes from the `Customer` tab (which copies `Form: Customer Baru`).
+   The customer list comes from the `Customers` tab of the TSI Sales DB (Closed customers are hidden).
+   When a customer is picked, each item shows how many packs are **on the shelf** (from the `Stock` tab).
 
 ### Updates
 

@@ -4,7 +4,8 @@ Phone app (PWA) for TSI Food Industries' field reps.
 
 - Issue **Consignment Notes** and **Cash Sales**.
 - Print them on a 58 mm Bluetooth thermal printer (tested target: POSDECK MPT-58).
-- Record them in the existing **Sales Record** Google Sheet, replacing the Google Form.
+- Record them in the **TSI Sales DB** Google Sheet (owned by hq@tsifood.co), which replaces the old Google Form
+  and sheet. It tracks each shop's consignment stock and expiry dates. The old history is migrated into it.
 
 **Live app:** https://martin1225.github.io/TSIF-POS_v1/
 
@@ -18,9 +19,9 @@ Phone app (PWA) for TSI Food Industries' field reps.
 
 ```
 Phone (PWA, works offline)  ──text/plain JSON──▶  Apps Script web app  ──▶  Google Sheet
-  IndexedDB queue, auto-sync                       API key, lock, idempotent      Docs, DocLines, Items,
-  ESC/POS → BLE printer / RawBT                    running numbers                Counters, Agents, Settings
-                                                                                  + appends "Form: Sales Record"
+  IndexedDB queue, auto-sync                       API key, lock, idempotent      Customers, Items, Stock,
+  ESC/POS → BLE printer / RawBT                    running numbers, stock         Docs, DocLines, Counters,
+                                                                                  Agents, Settings
 ```
 
 ## Updating
