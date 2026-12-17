@@ -127,7 +127,7 @@ function AllRecords({ cfg, master }) {
       setRes(data); setOpen(null);
     } catch (e) {
       setMsg(/unknown action/i.test(e.message)
-        ? 'The Google Sheet script is an older version. Paste the new Code.gs into Apps Script and deploy a New version (see apps-script/README.md).'
+        ? 'The server at this URL runs an older Code.gs. In Apps Script: Deploy → Manage deployments → ✏️ → Version: New version → Deploy. Also check that the URL in Settings is the TSI Sales DB web app.'
         : 'Could not load: ' + e.message);
     } finally { setBusy(false); }
   }
