@@ -47,7 +47,7 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.getByPlaceholder('https://script.google.com').fill('http://localhost:8787/exec');
     await page.locator('input').nth(1).fill('dev-key');
     await page.getByText('Download / refresh data').click();
-    await page.getByText(/customers, 13 items downloaded/).waitFor();
+    await page.getByText(/customers, 13 items downloaded from TSI Sales DB v2/).waitFor();
     await page.locator('select').selectOption('Martin');
     await page.getByText('Print 2 copies').click();
     await page.getByText('Preview').click();

@@ -14,17 +14,18 @@ export async function refreshMaster(cfg) {
     await setMeta('settings', data.settings);
     await setMeta('itemOrder', data.items.map((i) => i.code)); // keep the sheet's order
     await setMeta('masterAt', Date.now());
+    await setMeta('server', data.server || 'old Google Sheet (TSI Food DB)'); // older scripts send no name
   });
   return loadMaster();
 }
 
 export async function loadMaster() {
-  const [debtors, itemsArr, agents, settings, order, at] = await Promise.all([
+  const [debtors, itemsArr, agents, settings, order, at, server] = await Promise.all([
     db.debtors.toArray(), db.items.toArray(), getMeta('agents', []), getMeta('settings', {}),
-    getMeta('itemOrder', []), getMeta('masterAt', 0),
+    getMeta('itemOrder', []), getMeta('masterAt', 0), getMeta('server', ''),
   ]);
   const items = [...itemsArr].sort((a, b) => order.indexOf(a.code) - order.indexOf(b.code));
-  return { debtors, items, agents, settings, at };
+  return { debtors, items, agents, settings, at, server };
 }
 
 // How each line type moves the shop's shelf stock (same rule as the server).

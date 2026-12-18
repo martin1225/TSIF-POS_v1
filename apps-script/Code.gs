@@ -94,6 +94,9 @@ var STOCK_SIGN = { CONSIGN: 1, SOLD: -1, RETURN_EXPIRED: -1 };
 
 var RECORDS_LIMIT = 500; // max records returned by action=records
 
+// Shown in the app's Settings, so you can tell which database a phone talks to.
+var SERVER_NAME = 'TSI Sales DB v2';
+
 /* ======================================================================
  * Setup (run once from the editor)
  * ==================================================================== */
@@ -158,7 +161,7 @@ function doGet(e) {
   try {
     var p = (e && e.parameter) || {};
     checkKey_(p.key);
-    if (p.action === 'ping') return json_({ ok: true, time: new Date().toISOString() });
+    if (p.action === 'ping') return json_({ ok: true, server: SERVER_NAME, time: new Date().toISOString() });
     if (p.action === 'bootstrap') return json_(bootstrap_());
     if (p.action === 'records') return json_(listRecords_(p));
     return json_({ ok: false, error: 'Unknown action' });
@@ -239,7 +242,7 @@ function bootstrap_() {
     if (r.key && r.key !== 'migrated_at') settings[String(r.key)] = String(r.value == null ? '' : r.value);
   });
 
-  return { ok: true, debtors: debtors, items: items, agents: agents, settings: settings,
+  return { ok: true, server: SERVER_NAME, debtors: debtors, items: items, agents: agents, settings: settings,
     time: new Date().toISOString() };
 }
 

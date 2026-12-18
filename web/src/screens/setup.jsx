@@ -22,7 +22,7 @@ export function Setup({ cfg, setCfg, master, setMaster, onDone }) {
     try {
       const m = await refreshMaster({ ...c, url: c.url.trim(), key: c.key.trim() });
       setMaster(m);
-      setMsg(`✅ ${m.debtors.length} customers, ${m.items.length} items downloaded.`);
+      setMsg(`✅ ${m.debtors.length} customers, ${m.items.length} items downloaded from ${m.server}.`);
     } catch (e) {
       setMsg('❌ ' + e.message);
     } finally {
@@ -99,7 +99,7 @@ export function Setup({ cfg, setCfg, master, setMaster, onDone }) {
       </section>
 
       <button class="btn primary wide" onClick={save}>Save settings</button>
-      <p class="hint center-text">App version: {BUILD}</p>
+      <p class="hint center-text">App version: {BUILD}{master.server ? ` · Server: ${master.server}` : ''}</p>
     </div>
   );
 }
