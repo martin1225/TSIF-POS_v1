@@ -14,7 +14,9 @@ export async function refreshMaster(cfg) {
     await setMeta('settings', data.settings);
     await setMeta('itemOrder', data.items.map((i) => i.code)); // keep the sheet's order
     await setMeta('masterAt', Date.now());
-    await setMeta('server', data.server || 'old Google Sheet (TSI Food DB)'); // older scripts send no name
+    // Older scripts send no name: the new database's customers carry stock, the old sheet's don't.
+    const isNewDb = data.debtors.some((d) => d.stock);
+    await setMeta('server', data.server || (isNewDb ? 'TSI Sales DB (update Code.gs to the latest)' : 'old Google Sheet (TSI Food DB)'));
   });
   return loadMaster();
 }
