@@ -48,6 +48,9 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.locator('input').nth(1).fill('dev-key');
     await page.getByText('Download / refresh data').click();
     await page.getByText(/customers, 13 items downloaded from TSI Sales DB v2/).waitFor();
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tsi.config') || '{}'));
+    assert.equal(saved.url, 'http://localhost:8787/exec', 'download saves the URL without pressing Save');
+    assert.equal(saved.key, 'dev-key');
     await page.locator('select').selectOption('Martin');
     await page.getByText('Print 2 copies').click();
     await page.getByText('Preview').click();

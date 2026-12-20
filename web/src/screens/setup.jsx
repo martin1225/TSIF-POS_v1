@@ -20,9 +20,16 @@ export function Setup({ cfg, setCfg, master, setMaster, onDone }) {
   async function download() {
     setBusy(true); setMsg('');
     try {
-      const m = await refreshMaster({ ...c, url: c.url.trim(), key: c.key.trim() });
+      const conn = { url: c.url.trim(), key: c.key.trim() };
+      const m = await refreshMaster({ ...c, ...conn });
       setMaster(m);
-      setMsg(`✅ ${m.debtors.length} customers, ${m.items.length} items downloaded from ${m.server}.`);
+      // The download worked, so this URL + key are right: save them (and the rest of the form)
+      // now, so History / sending use them even if "Save settings" is not pressed.
+      const agent = m.agents.find((a) => a.name === c.agent);
+      const next = { ...c, ...conn, initial: agent?.initial || c.agent?.[0] || cfg.initial || 'X' };
+      saveConfig(next);
+      setCfg(next);
+      setMsg(`✅ ${m.debtors.length} customers, ${m.items.length} items downloaded from ${m.server}. Settings saved.`);
     } catch (e) {
       setMsg('❌ ' + e.message);
     } finally {
