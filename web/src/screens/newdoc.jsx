@@ -8,8 +8,8 @@ import { DOC_LABELS, docNumber, rm, round2, saveDoc, tempNo, totals, uuid } from
 import { printDoc } from '../print/index.js';
 import { connect as connectPrinter } from '../print/ble.js';
 
-const DRAFT_KEY = 'tsi.draft';
-const emptyDraft = () => ({ type: null, debtorId: null, tier: 'cash', shop: '', qty: {}, exp: {}, ret: {}, retExp: {}, others: [], remarks: '', showRet: false });
+export const DRAFT_KEY = 'tsi.draft';
+export const emptyDraft = () => ({ type: null, debtorId: null, tier: 'cash', shop: '', qty: {}, exp: {}, ret: {}, retExp: {}, others: [], remarks: '', showRet: false });
 const loadDraft = () => { try { return { ...emptyDraft(), ...JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}') }; } catch { return emptyDraft(); } };
 const todayIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 
@@ -128,6 +128,12 @@ export function NewDoc({ cfg, master }) {
   if (!f.type) {
     return (
       <section class="choose">
+        {debtor && (
+          <div class="picked">
+            <div><b>{debtor.name}</b>{debtor.shop && debtor.shop !== debtor.name && <small>{debtor.shop}</small>}</div>
+            <button type="button" class="link" onClick={() => pickDebtor(null)}>Change</button>
+          </div>
+        )}
         <button class="big cn" onClick={() => upd({ type: 'CN' })}>📦<span>Consignment Note</span></button>
         <button class="big cs" onClick={() => upd({ type: 'CS' })}>💵<span>Cash Sale</span></button>
       </section>

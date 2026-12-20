@@ -16,11 +16,14 @@ const words = ['MAJU', 'BERKAT', 'JAYA', 'ENTERPRISE', 'KEDAI RUNCIT', 'RESTORAN
 const extra = [masterRow({ 'Customer ID': 'C0900', 'Match Status': 'Matched', 'Registered Name': 'CONTOH KEDAI SATU',
   'Business Name': 'KEDAI SATU PASIR MAS', Area: 'TANAH MERAH-PASIR MAS', 'Outlet Status': 'Active',
   'Qty: Original / Ubi Masin': 10, 'Qty: Curry / Ubi Kari': 5, 'Last Exp (Sheet 1): Original': '18/06/2027',
-  'Last Exp (Sheet 1): Curry': '30/07/2027', 'Last Exp (Sheet 1): Sira Sambal': '10/06/2027' })];
+  'Last Exp (Sheet 1): Curry': '30/07/2027', 'Last Exp (Sheet 1): Sira Sambal': '10/06/2027',
+  'Sheet 2 Ref': 'TANAH MERAH-PASIR MAS #2', 'Google Maps Link': 'https://maps.app.goo.gl/contoh' })];
 for (let i = 0; i < 600; i++) {
   const n = `${words[i % 10]} ${['AMAN', 'SERI', 'BUDI', 'NUR', 'MAWAR', 'CAHAYA'][i % 6]} ${i}`;
   extra.push(masterRow({ 'Customer ID': `C${1000 + i}`, 'Match Status': 'Matched', 'Registered Name': n,
-    'Business Name': `${n} CAWANGAN`, Area: 'KB 2', 'Outlet Status': i % 50 === 0 ? 'Closed' : 'Active' }));
+    'Business Name': `${n} CAWANGAN`, Area: 'KB 2', 'Outlet Status': i % 50 === 0 ? 'Closed' : 'Active',
+    // the first 30 shops are on routes: 10 more on TANAH MERAH-PASIR MAS, 20 on KB 2
+    'Sheet 2 Ref': i < 10 ? `TANAH MERAH-PASIR MAS #${i < 1 ? 1 : i + 2}` : i < 30 ? `KB 2 #${i - 8}` : '' }));
 }
 const old = oldDb();
 // An old Google Form visit from yesterday, to show up in History → All records.

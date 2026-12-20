@@ -13,8 +13,9 @@ JSON API for the sales PWA. The sheet *is* the database: every tab is owned by t
 | `Docs` | One row per transaction. `doc_type` CS / CN (app) or **FORM** (old Google Form visits, imported). `source` = `app`, `import-app` or `import-form`. | The app (don't edit) |
 | `DocLines` | Item lines: `CONSIGN`, `SOLD`, `RETURN_EXPIRED` (expired pulled back, RM0) or `FORM` (imported). | The app |
 | `Counters` | Running numbers `CN-YYMM-0001`, `CS-YYMM-0001`, restart monthly. | Don't edit while reps are syncing |
+| `Routes` | Visit routes: `route, seq, customer_id, customer_name, active`. Loaded from the area tabs of LISTING OUTLET & QTY (KUBANG KERIAN, KB 2, …: tab = route, NO. = seq) by `importRoutes`. Change the order with `seq`, untick `active` to drop a stop, add rows for new shops. | HQ |
 | `Agents` | `name, initial, active`. The initial is used for offline temporary numbers. | HQ |
-| `Settings` | Receipt header and footer. | HQ |
+| `Settings` | Receipt header and footer. `visit_every_days` (default 14): a shop not visited for this long is "due" on the Route tab. | HQ |
 
 **How stock moves.** A Consignment Note **adds** the packs left. A Cash Sale **takes away** the packs
 sold. Expired stock returned **takes away** too. The expiry date entered on a visit becomes the
@@ -55,6 +56,18 @@ Do all of this **signed in as hq@tsifood.co**, so hq@ owns the sheet and the scr
 
 Once a phone has sent a real document to the new database, `migrateFromOld` refuses to run, so live
 data can't be overwritten. The old sheets are not changed by any of this. Keep them as an archive.
+
+### Routes (Route tab in the app)
+
+`migrateFromOld` loads them too. If you migrated before routes existed, paste the latest `Code.gs`, deploy a
+**New version**, then run **`importRoutes`** once. It reads Customer Master's `Sheet 2 Ref` column
+(e.g. `KUBANG KERIAN #8` = row 8 of the KUBANG KERIAN tab). Running it again **replaces** the Routes tab,
+so make later changes in `Routes` directly. Reps then press **Download / refresh data**.
+
+In the app, the route with the most **due** shops (not visited for `visit_every_days`, or never) is
+recommended. A shop's last visit is its newest document, old Google Form visits included. Each stop has
+**📍 Map** (the customer's `maps_link`, else `maps_link_2`) and **➕ Visit**, which opens New with that
+customer picked.
 
 ### Review after migrating
 

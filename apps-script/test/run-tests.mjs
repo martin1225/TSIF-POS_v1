@@ -30,7 +30,7 @@ test('rejects missing / wrong key', () => {
 });
 
 test('setup creates all tabs with headers', () => {
-  for (const t of ['Customers', 'Items', 'Stock', 'Docs', 'DocLines', 'Counters', 'Agents', 'Settings']) assert.ok(sheets[t], t);
+  for (const t of ['Customers', 'Items', 'Stock', 'Docs', 'DocLines', 'Counters', 'Routes', 'Agents', 'Settings']) assert.ok(sheets[t], t);
   assert.equal(sheets.Docs.data[0].at(-1), 'source');
 });
 
@@ -81,6 +81,17 @@ test('migrateFromOld: items, customers, opening stock, history, counters', () =>
   assert.equal(obj('Counters').find((c) => c.doc_type === 'CS').next_no, 4);
   assert.deepEqual(obj('Agents').map((a) => a.name), ['Martin', 'Zurina', 'Alif']);
   assert.ok(obj('Settings').some((s) => s.key === 'migrated_at'));
+  assert.ok(obj('Settings').some((s) => s.key === 'visit_every_days'));
+  // Routes from "Sheet 2 Ref" (area tab + NO.), in tab order then seq
+  assert.deepEqual(obj('Routes').map((r) => [r.route, r.seq, r.customer_id]),
+    [['PANJI', 1, 'C0002'], ['PANJI', 2, 'C0001'], ['PANJI', 3, 'C0003'], ['KB 2', 1, 'C0118']]);
+  assert.match(msg, /2 routes, 4 stops/);
+});
+
+test('importRoutes alone reloads the Routes tab', () => {
+  sheets.Routes.data.push(['X', 9, 'C9999', 'junk', true]);
+  assert.equal(ctx.importRoutes(), '2 routes, 4 stops in Routes');
+  assert.equal(obj('Routes').length, 4);
 });
 
 test('migrateFromOld can run again before go-live (no duplicates; smoke-test doc removed)', () => {
@@ -102,6 +113,11 @@ test('bootstrap: customers by id (no Closed), stock, expiry, tier', () => {
   assert.equal(yie.tier, 'cash');
   assert.ok(b.items.find((i) => i.code === 'KBO'));
   assert.equal(b.settings.migrated_at, undefined);
+  assert.equal(yie.maps, 'https://maps.app.goo.gl/yie');
+  assert.equal(b.debtors.find((d) => d.code === 'C0002').maps, 'https://maps.app.goo.gl/radzial'); // 2nd link as fallback
+  assert.equal(b.debtors.find((d) => d.code === 'C0118').last_visit, '2025-05-13'); // old Form visit
+  assert.equal(b.debtors.find((d) => d.code === 'C0175').last_visit, '');
+  assert.deepEqual(b.routes.map((r) => [r.name, [...r.stops]]), [['PANJI', ['C0002', 'C0001', 'C0003']], ['KB 2', ['C0118']]]);
 });
 
 const cs = {
@@ -127,6 +143,8 @@ test('cash sale: Docs + DocLines, stock goes down, expiry updated', () => {
   assert.equal(stockOf('C0001', 'ORI').last_doc_no, `CS-${yymm}-0001`);
   assert.equal(stockOf('C0001', 'CUR').qty, 5);       // zero line: dropped
   assert.equal(stockOf('C0001', 'OTHER'), undefined); // typed-in items not tracked
+  const b = get({ action: 'bootstrap', key: KEY });
+  assert.equal(b.debtors.find((d) => d.code === 'C0001').last_visit.length, 10); // visited today
 });
 
 test('duplicate uuid is ignored and stock is not touched twice', () => {

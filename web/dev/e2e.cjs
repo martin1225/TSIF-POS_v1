@@ -158,6 +158,24 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.getByLabel('Type').selectOption('FORM');
     await page.getByRole('button', { name: /Show records/ }).click();
     await page.waitForFunction(() => /^1 records/.test(document.querySelector('[data-testid=records-summary]')?.innerText || ''));
+
+    // --- Route tab: most-due route recommended, shops in order, Visit starts a document
+    await page.getByRole('button', { name: /Route/ }).click();
+    await page.getByText('⭐ Recommended').waitFor();
+    const first = await page.locator('.card.route').first().innerText();
+    assert.match(first, /^KB 2/, 'KB 2: every shop never visited → most due');
+    await page.locator('.card.route').filter({ hasText: 'TANAH MERAH-PASIR MAS' }).click();
+    const stops = page.locator('.card.stop');
+    assert.equal(await stops.count(), 10);                              // 11 on the route, 1 Closed
+    assert.match(await stops.nth(0).innerText(), /CONTOH KEDAI SATU[\s\S]*✓ Today/); // seq 2 (seq 1 is Closed); sold to it earlier
+    assert.match(await stops.nth(1).innerText(), /Due/);
+    assert.equal(await stops.nth(0).locator('a').getAttribute('href'), 'https://maps.app.goo.gl/contoh');
+    await page.screenshot({ path: `${shots}/7-route.png`, fullPage: true });
+    const stopName = (await stops.nth(1).locator('b').first().innerText()).trim();
+    await stops.nth(1).getByText('➕ Visit').click();
+    await page.locator('.picked').getByText(stopName, { exact: true }).waitFor().catch(async (e) => { await page.screenshot({ path: `${shots}/fail-visit.png` }); console.log((await page.locator('main').innerText()).slice(0, 400)); throw e; }); // New screen, customer already picked
+    await page.getByText('Consignment Note').click();
+    await page.locator('.form .picked').getByText(stopName, { exact: true }).waitFor();   // still picked in the form
     console.log('E2E passed');
   } finally {
     await browser.close();

@@ -7,11 +7,13 @@ import { onUpdateReady } from './pwa.js';
 import { Setup } from './screens/setup.jsx';
 import { NewDoc } from './screens/newdoc.jsx';
 import { History } from './screens/history.jsx';
+import { RoutePlan } from './screens/route.jsx';
 
 export function App() {
   const [cfg, setCfg] = useState(getConfig);
   const [master, setMaster] = useState(null);
   const [tab, setTab] = useState('new');
+  const [newKey, setNewKey] = useState(0); // remounts New when a visit is started from Route
   const [pending, setPending] = useState(0);
   const [online, setOnline] = useState(navigator.onLine);
   const [updateReady, setUpdateReady] = useState(false);
@@ -55,7 +57,8 @@ export function App() {
       )}
 
       <main>
-        {current === 'new' && <NewDoc {...props} />}
+        {current === 'new' && <NewDoc key={newKey} {...props} />}
+        {current === 'route' && <RoutePlan {...props} onVisit={() => { setNewKey((k) => k + 1); setTab('new'); }} />}
         {current === 'history' && <History {...props} />}
         {current === 'setup' && <Setup {...props} onDone={() => setTab('new')} />}
       </main>
@@ -63,6 +66,7 @@ export function App() {
       {ready && (
         <nav class="tabs">
           <button class={current === 'new' ? 'on' : ''} onClick={() => setTab('new')}>➕ New</button>
+          <button class={current === 'route' ? 'on' : ''} onClick={() => { loadMaster().then(setMaster); setTab('route'); }}>🗺️ Route</button>
           <button class={current === 'history' ? 'on' : ''} onClick={() => setTab('history')}>📄 History</button>
           <button class={current === 'setup' ? 'on' : ''} onClick={() => setTab('setup')}>⚙️ Settings</button>
         </nav>

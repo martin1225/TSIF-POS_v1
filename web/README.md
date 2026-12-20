@@ -22,7 +22,11 @@ Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/a
      and the older Google Form visits (migrated). Filter by dates, agent, type and customer; tap a record
      to see its items, and reprint app documents. Needs internet.
    - The red bar at the top shows Online/Offline and how many documents haven't been sent yet.
-5. Press **Download / refresh data** in Settings after you add customers or change prices in the sheet.
+5. **Route**: the routes from the sheet, the most overdue one marked **⭐ Recommended**.
+   Open a route to see its shops in visit order, with their last visit and a **Due** mark.
+   **📍 Map** opens the shop's location in Google Maps, and **➕ Visit** starts a document with that shop already picked.
+   Shops with a document today are marked **✓ Today**.
+6. Press **Download / refresh data** in Settings after you add customers or change prices in the sheet.
    The customer list comes from the `Customers` tab of the TSI Sales DB (Closed customers are hidden).
    When a customer is picked, each item shows how many packs are **on the shelf** (from the `Stock` tab).
 

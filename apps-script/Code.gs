@@ -14,6 +14,8 @@
  *              FORM (older Google Form visits, imported). source = app / import-app / import-form.
  *   DocLines   item lines of every transaction.
  *   Counters   running numbers CN-YYMM-0001 / CS-YYMM-0001 (restart monthly).
+ *   Routes     visit routes: route name, visit order (seq), customer_id. From the area
+ *              tabs of LISTING OUTLET & QTY (importRoutes); HQ edits here afterwards.
  *   Agents     reps; the initial is used for offline temporary numbers.
  *   Settings   receipt header and footer.
  *
@@ -45,6 +47,7 @@ var TAB = {
   DOCS: 'Docs',
   LINES: 'DocLines',
   COUNTERS: 'Counters',
+  ROUTES: 'Routes',
   AGENTS: 'Agents',
   SETTINGS: 'Settings'
 };
@@ -63,6 +66,7 @@ var HEAD = {
   LINES: ['doc_no', 'item_code', 'item_name', 'qty', 'unit_price', 'amount', 'expiry_date',
     'line_type'],
   COUNTERS: ['doc_type', 'prefix', 'next_no', 'period'],
+  ROUTES: ['route', 'seq', 'customer_id', 'customer_name', 'active'],
   AGENTS: ['name', 'initial', 'active'],
   SETTINGS: ['key', 'value']
 };
@@ -84,7 +88,8 @@ var SEED = {
     ['company_address', 'PT 4260, Jalan 9/44, Kaw. Perindustrian Pengkalan Chepa II, 16100 Kota Bharu, Kelantan.'],
     ['company_phone', '+60 17-725 4898'],
     ['company_email', 'hq@tsifood.co'],
-    ['receipt_footer', 'Thank you!']
+    ['receipt_footer', 'Thank you!'],
+    ['visit_every_days', 14] // a shop not visited for this many days is "due" on the Route tab
   ]
 };
 
@@ -130,6 +135,7 @@ function ensureTabs_() {
   ensureSheet_(TAB.DOCS, HEAD.DOCS, []);
   ensureSheet_(TAB.LINES, HEAD.LINES, []);
   ensureSheet_(TAB.COUNTERS, HEAD.COUNTERS, SEED.COUNTERS);
+  ensureSheet_(TAB.ROUTES, HEAD.ROUTES, []);
   ensureSheet_(TAB.AGENTS, HEAD.AGENTS, SEED.AGENTS);
   ensureSheet_(TAB.SETTINGS, HEAD.SETTINGS, SEED.SETTINGS);
 }
@@ -221,6 +227,16 @@ function bootstrap_() {
     if (iso) s.exp[code] = iso;
   });
 
+  // Last visit per customer: the newest document of any type (old Form visits included).
+  var lastVisit = {};
+  var dsh = ss.getSheetByName(TAB.DOCS);
+  if (dsh.getLastRow() > 1) {
+    dsh.getRange(2, 4, dsh.getLastRow() - 1, 3).getValues().forEach(function (r) { // datetime, agent, debtor_code
+      var id = String(r[2] || ''), dt = toDate_(r[0]);
+      if (id && dt && (!lastVisit[id] || dt > lastVisit[id])) lastVisit[id] = dt;
+    });
+  }
+
   var debtors = [];
   readTable_(ss.getSheetByName(TAB.CUSTOMERS)).forEach(function (r) {
     var id = String(r.customer_id || '').trim(), name = String(r.name || '').trim();
@@ -229,9 +245,23 @@ function bootstrap_() {
     var s = shelf[id] || { stock: {}, exp: {} };
     debtors.push({ code: id, name: name, shop: String(r.shop || '').trim(),
       area: String(r.area || '').trim(), tier: isTrue_(r.consign_price) ? 'consign' : 'cash',
-      stock: s.stock, exp: s.exp });
+      stock: s.stock, exp: s.exp, maps: String(r.maps_link || r.maps_link_2 || '').trim(),
+      last_visit: lastVisit[id] ? Utilities.formatDate(lastVisit[id], TZ, 'yyyy-MM-dd') : '' });
   });
   debtors.sort(function (a, b) { return a.name.localeCompare(b.name); });
+
+  // Routes in sheet order, stops by seq. Inactive rows are skipped.
+  var routes = [], byName = {};
+  readTable_(ss.getSheetByName(TAB.ROUTES)).forEach(function (r) {
+    var name = String(r.route || '').trim(), id = String(r.customer_id || '').trim();
+    if (!name || !id || String(r.active) !== '' && !isTrue_(r.active)) return;
+    if (!byName[name]) { byName[name] = { name: name, stops: [] }; routes.push(byName[name]); }
+    byName[name].stops.push({ id: id, seq: num_(r.seq) });
+  });
+  routes.forEach(function (rt) {
+    rt.stops.sort(function (a, b) { return a.seq - b.seq; });
+    rt.stops = rt.stops.map(function (s) { return s.id; });
+  });
 
   var agents = readTable_(ss.getSheetByName(TAB.AGENTS))
     .filter(function (r) { return r.name && isTrue_(r.active); })
@@ -242,7 +272,7 @@ function bootstrap_() {
     if (r.key && r.key !== 'migrated_at') settings[String(r.key)] = String(r.value == null ? '' : r.value);
   });
 
-  return { ok: true, server: SERVER_NAME, debtors: debtors, items: items, agents: agents, settings: settings,
+  return { ok: true, server: SERVER_NAME, debtors: debtors, items: items, agents: agents, settings: settings, routes: routes,
     time: new Date().toISOString() };
 }
 
@@ -655,6 +685,7 @@ function migrateFromOld() {
   var settings = table_(old.getSheetByName('Settings'), HEAD.SETTINGS);
   var counters = table_(old.getSheetByName('Counters'), HEAD.COUNTERS);
   settings = (settings.length ? settings : SEED.SETTINGS.slice()).filter(function (s) { return s[0] !== 'migrated_at'; });
+  if (!settings.some(function (s) { return s[0] === 'visit_every_days'; })) settings.push(['visit_every_days', 14]);
   settings.push(['migrated_at', new Date()]);
 
   // 6) Write everything (replaces the data rows of each tab).
@@ -667,10 +698,40 @@ function migrateFromOld() {
   writeTable_(ss, TAB.AGENTS, HEAD.AGENTS, agents.length ? agents : SEED.AGENTS);
   writeTable_(ss, TAB.SETTINGS, HEAD.SETTINGS, settings);
   writeTable_(ss, TAB.COUNTERS, HEAD.COUNTERS, counters.length ? counters : SEED.COUNTERS);
+  report.push(importRoutes());
   // Tick boxes for consign_price (only on real rows: an unticked box counts as a filled row).
   if (customers.length) ss.getSheetByName(TAB.CUSTOMERS).getRange(2, 10, customers.length, 1).insertCheckboxes();
 
   var msg = 'Migration done.\n' + report.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+
+/**
+ * Builds the Routes tab from LISTING OUTLET & QTY. Each area tab there (KUBANG KERIAN, KB 2, …)
+ * is a route, and its NO. column the visit order. Customer Master's "Sheet 2 Ref" column
+ * holds both for every outlet, e.g. "KUBANG KERIAN #8" = row 8 of the KUBANG KERIAN tab.
+ * Run it on its own to reload the routes. It REPLACES the Routes tab (any hand edits there are lost).
+ * Visit days and order can then be changed in the Routes tab: route, seq, customer_id, active.
+ */
+function importRoutes() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureTabs_();
+  var mv = SpreadsheetApp.openById(MASTER_ID).getSheetByName(MASTER_TAB).getDataRange().getValues();
+  var h = mv[0].map(function (x) { return String(x).trim(); });
+  var cId = h.indexOf('Customer ID'), cRef = h.indexOf('Sheet 2 Ref');
+  var cName = h.indexOf('Registered Name'), cBiz = h.indexOf('Business Name');
+  if (cId < 0 || cRef < 0) throw new Error('Customer Master needs the columns "Customer ID" and "Sheet 2 Ref"');
+  var order = [], rows = [];
+  mv.slice(1).forEach(function (r) {
+    var m = /^(.+?)\s*#\s*(\d+)$/.exec(String(r[cRef] || '').trim());
+    if (!m || !String(r[cId]).trim()) return;
+    if (order.indexOf(m[1]) < 0) order.push(m[1]);
+    rows.push([m[1], Number(m[2]), String(r[cId]).trim(), String(r[cName] || r[cBiz] || '').trim(), true]);
+  });
+  rows.sort(function (a, b) { return order.indexOf(a[0]) - order.indexOf(b[0]) || a[1] - b[1]; });
+  writeTable_(ss, TAB.ROUTES, HEAD.ROUTES, rows);
+  var msg = order.length + ' routes, ' + rows.length + ' stops in Routes';
   Logger.log(msg);
   return msg;
 }

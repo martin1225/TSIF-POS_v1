@@ -13,6 +13,7 @@ export async function refreshMaster(cfg) {
     await setMeta('agents', data.agents);
     await setMeta('settings', data.settings);
     await setMeta('itemOrder', data.items.map((i) => i.code)); // keep the sheet's order
+    await setMeta('routes', data.routes || []);
     await setMeta('masterAt', Date.now());
     // Older scripts send no name: the new database's customers carry stock, the old sheet's don't.
     const isNewDb = data.debtors.some((d) => d.stock);
@@ -22,12 +23,12 @@ export async function refreshMaster(cfg) {
 }
 
 export async function loadMaster() {
-  const [debtors, itemsArr, agents, settings, order, at, server] = await Promise.all([
+  const [debtors, itemsArr, agents, settings, order, at, server, routes] = await Promise.all([
     db.debtors.toArray(), db.items.toArray(), getMeta('agents', []), getMeta('settings', {}),
-    getMeta('itemOrder', []), getMeta('masterAt', 0), getMeta('server', ''),
+    getMeta('itemOrder', []), getMeta('masterAt', 0), getMeta('server', ''), getMeta('routes', []),
   ]);
   const items = [...itemsArr].sort((a, b) => order.indexOf(a.code) - order.indexOf(b.code));
-  return { debtors, items, agents, settings, at, server };
+  return { debtors, items, agents, settings, at, server, routes };
 }
 
 // How each line type moves the shop's shelf stock (same rule as the server).
@@ -47,5 +48,6 @@ export async function rememberExpiry(debtorId, lines) {
     if (l.line_type !== 'RETURN_EXPIRED' && l.expiry_date) exp[l.item_code] = l.expiry_date;
     if (stock) stock[l.item_code] = (stock[l.item_code] || 0) + (STOCK_SIGN[l.line_type] || 0) * l.qty;
   }
-  await db.debtors.update(debtorId, stock ? { exp, stock } : { exp });
+  const d0 = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  await db.debtors.update(debtorId, { exp, last_visit: d0, ...(stock ? { stock } : {}) });
 }
