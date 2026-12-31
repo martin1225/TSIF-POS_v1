@@ -41,7 +41,8 @@ function Card({ cfg, master, d, onVisit }) {
     db.docs.filter((x) => x.debtor_code === d.code).toArray().then(setLocal).catch(() => setLocal([]));
     if (!navigator.onLine) { setMsg('No internet: showing this phone\'s documents only.'); return; }
     apiGet(cfg, 'records', 60000, { customer: d.code, from: '2000-01-01', to: today })
-      .then((r) => setRecs(r.records))
+      // Filtered here too: a server with an older Code.gs ignores `customer`.
+      .then((r) => setRecs(r.records.filter((x) => x.debtor_code === d.code)))
       .catch((e) => setMsg('Could not load the documents: ' + e.message));
   }, [d.code]);
 
