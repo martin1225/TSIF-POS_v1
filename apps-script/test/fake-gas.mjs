@@ -55,6 +55,7 @@ const book = (sheets) => ({
 /** sheets: the bound spreadsheet's tabs; others: { spreadsheetId: tabs } for openById. */
 export function makeContext(sheets, others = {}) {
   const props = {};
+  const drive = { folders: {}, fail: false };
   const ss = book(sheets);
   const pad = (n) => String(n).padStart(2, '0');
   const ctx = {
@@ -72,11 +73,31 @@ export function makeContext(sheets, others = {}) {
     },
     Utilities: {
       getUuid: () => crypto.randomUUID(),
+      base64Decode: (b) => [...Buffer.from(b, 'base64')],
+      newBlob: (bytes, type, name) => ({ bytes, type, name }),
       formatDate: (d, _tz, f) => f
         .replace('yyyy', d.getFullYear()).replace('yy', String(d.getFullYear()).slice(2))
         .replace('MM', pad(d.getMonth() + 1)).replace('dd', pad(d.getDate())),
     },
     Logger: { log() {} },
+    // Drive: folders and files in memory. drive.fail = true makes saving a file throw.
+    DriveApp: {
+      getFolderById: (id) => { const f = drive.folders[id]; if (!f) throw new Error('No folder ' + id); return f; },
+      createFolder: (name) => {
+        const id = 'folder' + (Object.keys(drive.folders).length + 1);
+        const folder = drive.folders[id] = {
+          name, files: [], getId: () => id, getUrl: () => 'https://drive.google.com/drive/folders/' + id,
+          createFile: (blob) => {
+            if (drive.fail) throw new Error('Drive is not available');
+            const fid = 'file' + (folder.files.length + 1);
+            folder.files.push({ id: fid, ...blob });
+            return { getUrl: () => 'https://drive.google.com/file/d/' + fid + '/view' };
+          },
+        };
+        return folder;
+      },
+    },
+    __drive: drive,
   };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(new URL('../Code.gs', import.meta.url), 'utf8'), ctx);

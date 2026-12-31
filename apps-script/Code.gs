@@ -12,7 +12,8 @@
  *              customer per item. Opening balance from the migration, then SET by each
  *              Consignment Statement (CON) to the total the rep counted. Cash sales
  *              don't change it. (Older CN notes added to it.)
- *   Docs       one row per transaction. doc_type CON / CS (made in the app), CN (older
+ *   Docs       one row per transaction. doc_type CON / CS / VISIT (check-in: result, note,
+ *              photo saved in Drive) made in the app, CN (older
  *              consignment notes; CN is kept for credit notes later) or
  *              FORM (older Google Form visits, imported). source = app / import-app / import-form.
  *   DocLines   item lines of every transaction.
@@ -66,7 +67,7 @@ var HEAD = {
     'updated_at', 'last_doc_no'],
   DOCS: ['uuid', 'doc_no', 'doc_type', 'datetime', 'agent', 'debtor_code', 'debtor_name',
     'shop_name', 'total_qty', 'total_amount', 'remarks', 'gps_lat', 'gps_lng', 'printed',
-    'temp_no', 'received_at', 'price_tier', 'source'],
+    'temp_no', 'received_at', 'price_tier', 'source', 'visit_result', 'photo'],
   LINES: ['doc_no', 'item_code', 'item_name', 'qty', 'unit_price', 'amount', 'expiry_date',
     'line_type'],
   COUNTERS: ['doc_type', 'prefix', 'next_no', 'period'],
@@ -106,7 +107,11 @@ var SEED = {
 // SHELF / POSM: the total now on the shop's shelf (Consignment Statement).
 // CONSIGN / RETURN_EXPIRED: older consignment notes (added / took away). SOLD: cash sale.
 var LINE_TYPES = { SHELF: 1, POSM: 1, CONSIGN: 1, SOLD: 1, RETURN_EXPIRED: 1 };
-var DOC_TYPES = { CON: 1, CS: 1, CN: 1 };
+var DOC_TYPES = { CON: 1, CS: 1, CN: 1, VISIT: 1 };
+// Check-in results (doc_type VISIT).
+var VISIT_RESULTS = { sold: 'Sold', closed: 'Shop closed', no_sales: 'No sales' };
+var PHOTO_FOLDER = 'TSI Sales photos'; // in the Drive of the account that deployed the web app (hq@)
+var PHOTO_MAX = 2000000;               // characters of base64 (~1.5 MB); the app sends ~150 KB
 
 var RECORDS_LIMIT = 500; // max records returned by action=records
 
@@ -137,6 +142,37 @@ function setup() {
 function rotateApiKey() {
   PropertiesService.getScriptProperties().deleteProperty('API_KEY');
   return setup();
+}
+
+/**
+ * Run once from the editor after updating to the check-in version: it asks for permission to
+ * use Google Drive (for check-in photos) and creates the "TSI Sales photos" folder.
+ * Then deploy a New version.
+ */
+function setupPhotos() {
+  var folder = photoFolder_();
+  var msg = 'Photos are saved in: ' + folder.getUrl();
+  Logger.log(msg);
+  return msg;
+}
+
+function photoFolder_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('PHOTO_FOLDER_ID');
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (e) { /* deleted: make a new one */ }
+  }
+  var folder = DriveApp.createFolder(PHOTO_FOLDER);
+  props.setProperty('PHOTO_FOLDER_ID', folder.getId());
+  return folder;
+}
+
+/** Saves a check-in photo (data URL or base64 JPEG) in the photos folder; returns its link. */
+function savePhoto_(data, docNo, d) {
+  var b64 = String(data).replace(/^data:image\/\w+;base64,/, '');
+  var name = docNo + ' ' + d.debtor_code + ' ' + d.debtor_name.replace(/[\\/:*?"<>|]/g, ' ') + '.jpg';
+  var blob = Utilities.newBlob(Utilities.base64Decode(b64), 'image/jpeg', name);
+  return photoFolder_().createFile(blob).getUrl();
 }
 
 function ensureTabs_() {
@@ -339,6 +375,14 @@ function submitDocs_(docs) {
         var d = validateDoc_(doc);
         d.debtor_code = stock.customerId(d.debtor_code, d.debtor_name);
         var docNo = nextDocNo_(ss, d.doc_type);
+        // The photo first: if Drive fails, nothing is written and the phone tries again later
+        // (that number is then skipped).
+        if (d.photo_data) {
+          try { d.photo = savePhoto_(d.photo_data, docNo, d); } catch (pe) {
+            results.push({ uuid: uuid, ok: false, retry: true, error: 'Photo not saved (will retry): ' + (pe.message || pe) });
+            return;
+          }
+        }
         // Write order: lines, stock, then the Docs row last. The Docs row
         // is the "committed" marker used for duplicate checks.
         writeLines_(ss, docNo, d);
@@ -368,6 +412,7 @@ function validateDoc_(doc) {
   if (isNaN(when.getTime())) throw new Error('Bad datetime');
 
   var lines = (doc.lines || []).map(function (l) {
+    if (doc.doc_type === 'VISIT') throw new Error('A check-in has no item lines');
     var type = l.line_type || { CS: 'SOLD', CN: 'CONSIGN', CON: 'SHELF' }[doc.doc_type];
     if (!LINE_TYPES[type]) throw new Error('Bad line_type: ' + type);
     if (doc.doc_type === 'CS' && type !== 'SOLD') throw new Error('Cash sale lines must be SOLD');
@@ -390,6 +435,10 @@ function validateDoc_(doc) {
 
   // Totals: what was sold / consigned / is on the shelf (not expired returns, not POSM).
   var main = lines.filter(function (l) { return l.line_type !== 'RETURN_EXPIRED' && l.line_type !== 'POSM'; });
+  var visit = doc.doc_type === 'VISIT';
+  if (visit && !VISIT_RESULTS[doc.visit_result]) throw new Error('visit_result must be sold, closed or no_sales');
+  var photo = visit && doc.photo_data ? String(doc.photo_data) : '';
+  if (photo.length > PHOTO_MAX) throw new Error('Photo too large');
   return {
     uuid: String(doc.uuid),
     doc_type: doc.doc_type,
@@ -405,6 +454,9 @@ function validateDoc_(doc) {
     temp_no: String(doc.temp_no || ''),
     price_tier: doc.price_tier === 'consign' || doc.price_tier === 'cash' ? doc.price_tier
       : (doc.doc_type === 'CS' ? 'cash' : 'consign'),
+    visit_result: visit ? String(doc.visit_result) : '',
+    photo_data: photo,
+    photo: '',
     lines: lines,
     total_qty: main.reduce(function (s, l) { return s + l.qty; }, 0),
     total_amount: round2_(main.reduce(function (s, l) { return s + l.amount; }, 0))
@@ -445,7 +497,7 @@ function writeLines_(ss, docNo, d) {
 function writeDoc_(sh, docNo, d) {
   sh.appendRow([d.uuid, docNo, d.doc_type, d.datetime, d.agent, d.debtor_code, d.debtor_name,
     d.shop_name, d.total_qty, d.total_amount, d.remarks, d.gps_lat, d.gps_lng, d.printed,
-    d.temp_no, new Date(), d.price_tier, 'app']);
+    d.temp_no, new Date(), d.visit_result ? '' : d.price_tier, 'app', d.visit_result, d.photo]);
 }
 
 /**
@@ -519,7 +571,7 @@ StockBook_.prototype.apply = function (docNo, d) {
 
 /**
  * GET ?action=records&key=K&from=YYYY-MM-DD&to=YYYY-MM-DD&agent=&q=&type=
- *   type: '' (all) | CON | CS | CN | FORM (older Google Form visits)
+ *   type: '' (all) | CON | CS | VISIT | CN | FORM (older Google Form visits)
  *   customer: one customer_id only (the app's customer card)
  *   q: text to find in customer / shop name, customer id or document number
  * Newest first. Default range: the last 7 days. At most RECORDS_LIMIT records.
@@ -550,7 +602,9 @@ function listRecords_(p) {
       debtor_name: String(r.debtor_name), shop_name: String(r.shop_name || ''),
       remarks: String(r.remarks || ''), total_qty: num_(r.total_qty),
       total_amount: isForm || r.total_amount === '' ? null : num_(r.total_amount),
-      price_tier: String(r.price_tier || ''), lines: []
+      price_tier: String(r.price_tier || ''), lines: [],
+      visit_result: String(r.visit_result || ''), photo: String(r.photo || ''),
+      gps_lat: r.gps_lat === '' ? null : num_(r.gps_lat), gps_lng: r.gps_lng === '' ? null : num_(r.gps_lng)
     });
   });
 
@@ -725,7 +779,7 @@ function migrateFromOld() {
     var cid = idOf(cname, v[fc('Nama Kedai')]);
     if (!cid) unmatched[cname] = true;
     docs.push(['form-' + (i + 1), docNo, 'FORM', when, String(v[fc('Agent')] || ''), cid, cname,
-      String(v[fc('Nama Kedai')] || '').trim(), qtyTotal, '', note, '', '', 0, '', when, '', 'import-form']);
+      String(v[fc('Nama Kedai')] || '').trim(), qtyTotal, '', note, '', '', 0, '', when, '', 'import-form', '', '']);
   }
   report.push((docs.length - nApp) + ' Google Form visits, ' + nApp + ' app documents, ' + lines.length + ' lines');
   var un = Object.keys(unmatched);

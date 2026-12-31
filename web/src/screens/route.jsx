@@ -14,7 +14,7 @@ export const savedRoute = () => { try { return localStorage.getItem(ROUTE_KEY) |
 export const saveRoute = (n) => { try { n ? localStorage.setItem(ROUTE_KEY, n) : localStorage.removeItem(ROUTE_KEY); } catch { /* private mode */ } };
 
 /** name: the open route ('' = the list); onOpen(name) / onAll() change it (the app keeps it in its Back history). */
-export function RoutePlan({ master, name, onOpen, onAll, onVisit, onCard }) {
+export function RoutePlan({ master, name, onOpen, onAll, onVisit, onCard, onCheckIn }) {
   // Back to the list (by Back or "All routes"): don't reopen that route next time.
   useEffect(() => { if (!name) saveRoute(''); }, [name]);
   const [doneToday, setDoneToday] = useState(new Set()); // customer codes with a document today on this phone
@@ -97,6 +97,7 @@ export function RoutePlan({ master, name, onOpen, onAll, onVisit, onCard }) {
             <div class="row">
               <a class="btn small" href={mapUrl(d)} target="_blank" rel="noopener">📍 Map</a>
               <button class="btn small" onClick={() => onCard(d.code)}>👤 Card</button>
+              <button class="btn small" onClick={() => onCheckIn(d.code)}>✅ Check in</button>
               <button class="btn small primary" onClick={() => startVisit(d)}>➕ Visit</button>
             </div>
           </section>

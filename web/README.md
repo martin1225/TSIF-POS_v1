@@ -21,6 +21,11 @@ Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/a
      dates, stock value, display material on loan), map / call / WhatsApp, the last visit, buttons
      to start a Statement or Cash Sale, and every document for the shop (tap one for its lines and
      **Reprint**). Route stops have a **👤 Card** button too. Documents need internet; the shelf works offline.
+   - **✅ Check in** (route stop or customer card): result of the visit (Sold / Shop closed / No
+     sales), an optional photo (shrunk to about 100–200 KB on the phone), GPS and a note. Saved like a
+     document (works offline, sent automatically) and counts as a visit on the Route tab. After
+     "Sold" it offers to start a Statement or Cash Sale. The phone's copy of the photo is dropped once
+     it is in Drive.
    - The phone's **Back** button goes to the previous screen (form → document type → the tab before);
      it only leaves the app from the first screen.
    - Use + / − for quantities, add *Other items* if needed, then **Save & Print**.

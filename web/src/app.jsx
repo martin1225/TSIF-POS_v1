@@ -9,6 +9,7 @@ import { NewDoc } from './screens/newdoc.jsx';
 import { History } from './screens/history.jsx';
 import { RoutePlan, savedRoute, saveRoute } from './screens/route.jsx';
 import { Customers } from './screens/customer.jsx';
+import { CheckIn } from './screens/checkin.jsx';
 import { useBack } from './back.js';
 
 export function App() {
@@ -21,6 +22,9 @@ export function App() {
   const tab = top.split(':')[0];
   const routeName = top.startsWith('route:') ? top.slice(6) : '';
   const custCode = top.startsWith('customers:') ? top.slice(10) : '';
+  const checkCode = top.startsWith('checkin:') ? top.slice(8) : '';
+  const visitFromHere = () => { setNewKey((k) => k + 1); openTab('new'); };
+  const checkIn = (c) => openTab(`checkin:${c}`);
   const setTab = (t) => setTabs(t === 'new' ? ['new']
     : t === 'route' && savedRoute() ? ['new', 'route', `route:${savedRoute()}`] : ['new', t]);
   const openTab = (t) => setTabs((old) => (old[old.length - 1] === t ? old : [...old, t]));
@@ -75,10 +79,12 @@ export function App() {
           onOpen={(n) => { saveRoute(n); openTab(`route:${n}`); }}
           onAll={() => { saveRoute(''); setTabs((old) => (old.at(-2) === 'route' ? old.slice(0, -1) : ['new', 'route'])); }}
           onVisit={() => { setNewKey((k) => k + 1); openTab('new'); }}
-          onCard={(c) => openTab(`customers:${c}`)} />}
+          onCard={(c) => openTab(`customers:${c}`)} onCheckIn={checkIn} />}
         {current === 'customers' && <Customers {...props} code={custCode}
-          onOpen={(c) => openTab(`customers:${c}`)}
+          onOpen={(c) => openTab(`customers:${c}`)} onCheckIn={checkIn}
           onVisit={() => { setNewKey((k) => k + 1); openTab('new'); }} />}
+        {current === 'checkin' && <CheckIn key={top} {...props} code={checkCode}
+          onBack={() => setTabs((old) => old.slice(0, -1))} onVisit={visitFromHere} />}
         {current === 'history' && <History {...props} />}
         {current === 'setup' && <Setup {...props} onDone={() => setTab('new')} />}
       </main>

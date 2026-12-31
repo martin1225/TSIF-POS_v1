@@ -4,7 +4,7 @@ import { db } from './db.js';
 import { apiPost } from './api.js';
 
 const API_FIELDS = ['uuid', 'doc_type', 'temp_no', 'datetime', 'agent', 'debtor_code', 'debtor_name',
-  'shop_name', 'remarks', 'gps_lat', 'gps_lng', 'printed', 'price_tier', 'lines'];
+  'shop_name', 'remarks', 'gps_lat', 'gps_lng', 'printed', 'price_tier', 'lines', 'visit_result', 'photo_data'];
 const BATCH = 10;
 
 let running = null;
@@ -30,7 +30,11 @@ async function doSync(cfg) {
     const res = await apiPost(cfg, { action: 'submit', docs });
     for (const r of res.results) {
       if (r.ok) {
-        await db.docs.update(r.uuid, { status: 'synced', doc_no: r.doc_no, error: '', synced_at: Date.now() });
+        // The photo is in Drive now: drop the phone's copy to save space.
+        await db.docs.update(r.uuid, { status: 'synced', doc_no: r.doc_no, error: '', synced_at: Date.now(), photo_data: '' });
+      } else if (r.retry) {
+        // The server could not finish it this time (e.g. saving the photo): try again later.
+        await db.docs.update(r.uuid, { error: r.error });
       } else {
         // The server rejected this document (bad data). Retrying won't help until it is fixed.
         await db.docs.update(r.uuid, { status: 'error', error: r.error });

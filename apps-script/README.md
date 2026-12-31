@@ -79,6 +79,15 @@ recommended. A shop's last visit is its newest document, old Google Form visits 
 **📍 Map** (the customer's `maps_link`, else `maps_link_2`) and **➕ Visit**, which opens New with that
 customer picked.
 
+### Check-in photos (setupPhotos)
+
+Check-ins (result of the visit, optional photo, GPS, note) are saved in **Docs** as `doc_type`
+`VISIT`, with `visit_result` (sold / closed / no_sales) and `photo` (a Drive link). Photos go to a
+folder **TSI Sales photos** in the Drive of the account that deployed the web app (hq@). After
+pasting the check-in version of Code.gs, run **`setupPhotos`** once from the editor: Google asks
+for permission to use Drive and the folder is created (the log shows its link). Then deploy a New
+version. If Drive fails, the check-in is not written and the phone retries it automatically.
+
 ### Review after migrating
 
 - In `Customers`, filter `notes` for **Review:**

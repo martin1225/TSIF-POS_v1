@@ -16,7 +16,7 @@ const todayIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e
 const SOON_DAYS = 30; // expiry within this many days is shown in orange
 
 /** code: the customer shown ('' = search). onOpen(code), onVisit() after a draft is started. */
-export function Customers({ cfg, master, code, onOpen, onVisit }) {
+export function Customers({ cfg, master, code, onOpen, onVisit, onCheckIn }) {
   const debtor = master.debtors.find((d) => d.code === code);
   if (!debtor) {
     return (
@@ -27,10 +27,10 @@ export function Customers({ cfg, master, code, onOpen, onVisit }) {
       </section>
     );
   }
-  return <Card key={code} cfg={cfg} master={master} d={debtor} onVisit={onVisit} />;
+  return <Card key={code} cfg={cfg} master={master} d={debtor} onVisit={onVisit} onCheckIn={onCheckIn} />;
 }
 
-function Card({ cfg, master, d, onVisit }) {
+function Card({ cfg, master, d, onVisit, onCheckIn }) {
   const today = todayIso();
   const [recs, setRecs] = useState(null);   // from the sheet; null = loading / not loaded
   const [local, setLocal] = useState([]);   // this phone's documents for this customer
@@ -83,6 +83,7 @@ function Card({ cfg, master, d, onVisit }) {
         <div class="row">
           <button class="btn small primary" onClick={() => start('CON')}>📦 Statement</button>
           <button class="btn small primary cs" onClick={() => start('CS')}>💵 Cash Sale</button>
+          <button class="btn small" onClick={() => onCheckIn(d.code)}>✅ Check in</button>
         </div>
       </section>
 

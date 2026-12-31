@@ -4,7 +4,9 @@ import { syncNow } from './sync.js';
 import { rememberExpiry } from './master.js';
 
 // CON: what is on the shop's shelf now (replaces the older CN, kept for credit notes later).
-export const DOC_LABELS = { CON: 'Consignment Statement', CS: 'Cash Sale', CN: 'Consignment Note (old)' };
+export const DOC_LABELS = { CON: 'Consignment Statement', CS: 'Cash Sale', VISIT: 'Check-in', CN: 'Consignment Note (old)' };
+// Check-in results (VISIT documents).
+export const VISIT_RESULTS = { sold: '🛒 Sold', closed: '🔒 Shop closed', no_sales: '➖ No sales' };
 
 export const uuid = () =>
   crypto.randomUUID ? crypto.randomUUID()

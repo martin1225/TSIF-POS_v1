@@ -246,6 +246,39 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.goBack();                                                        // → the card
     await shelfCard.waitFor();
     console.log('Customer card OK');
+
+    // --- Check-in from the card: result, photo (shrunk), GPS, note → Docs + Drive
+    await page.getByRole('button', { name: /Check in/ }).click();
+    await page.getByText('Result of the visit').waitFor();
+    await page.getByTestId('gps').filter({ hasText: '6.12540, 102.23810' }).waitFor();
+    await page.getByRole('button', { name: /Shop closed/ }).click();
+    await page.locator('.checkin input[type=file]').setInputFiles(path.join(root, 'public/icon-512.png'));
+    await page.locator('.checkin .photo img').waitFor();
+    assert.match(await page.locator('.checkin .photo').innerText(), /\d+ KB/);
+    await page.locator('.checkin textarea').fill('Tutup, cuti');
+    await page.screenshot({ path: `${shots}/9-checkin.png`, fullPage: true });
+    await page.getByRole('button', { name: /Save check-in/ }).click();
+    await page.getByText('✅ Checked in').waitFor();
+    await page.getByText('Sent to office (photo saved).').waitFor({ timeout: 15000 });
+    assert.equal(await page.getByRole('button', { name: /Cash Sale/ }).count(), 0, 'no sale buttons after "Shop closed"');
+    const dump2 = await (await fetch('http://localhost:8787/dump')).json();
+    const head = dump2.Docs[0];
+    const v = dump2.Docs.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))).find((x) => x.doc_type === 'VISIT');
+    assert.equal(v.visit_result, 'closed');
+    assert.equal(v.remarks, 'Tutup, cuti');
+    assert.equal(v.debtor_code, 'C0900');
+    assert.equal(v.gps_lat, 6.1254);
+    assert.match(v.photo, /^https:\/\/drive\.google\.com\/file\/d\//);
+    assert.equal(await page.evaluate(async () => (await new Promise((res) => {
+      const rq = indexedDB.open('tsi-sales'); rq.onsuccess = () => {
+        const all = rq.result.transaction('docs').objectStore('docs').getAll(); all.onsuccess = () => res(all.result);
+      };
+    })).find((x) => x.doc_type === 'VISIT').photo_data), '', 'phone copy of the photo dropped once sent');
+    await page.getByRole('button', { name: 'Done' }).click();                  // back to the card
+    await page.locator('.card.record').filter({ hasText: 'Check-in' }).waitFor({ timeout: 15000 });
+    await page.locator('.card.record').filter({ hasText: 'Check-in' }).click();
+    await page.getByRole('link', { name: /Open photo/ }).waitFor();
+    console.log('Check-in OK');
     console.log('E2E passed');
   } finally {
     await browser.close();

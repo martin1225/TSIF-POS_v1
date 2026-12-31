@@ -31,7 +31,7 @@ test('rejects missing / wrong key', () => {
 
 test('setup creates all tabs with headers', () => {
   for (const t of ['Customers', 'Items', 'Stock', 'Docs', 'DocLines', 'Counters', 'Routes', 'Agents', 'Settings']) assert.ok(sheets[t], t);
-  assert.equal(sheets.Docs.data[0].at(-1), 'source');
+  assert.equal(sheets.Docs.data[0].at(-1), 'photo');
 });
 
 test('migrateFromOld: items, customers, opening stock, history, counters', () => {
@@ -252,13 +252,51 @@ test('price tier: consign_price tick → debtor.tier; Docs records price_tier', 
   assert.equal(obj('Docs').at(-1).price_tier, 'consign');
 });
 
+test('check-in (VISIT): result, note, GPS, photo saved in Drive; counts as a visit', () => {
+  const jpeg = 'data:image/jpeg;base64,' + Buffer.from('fake jpeg bytes').toString('base64');
+  const visit = { uuid: 'u-visit-1', doc_type: 'VISIT', datetime: new Date().toISOString(), agent: 'Zurina',
+    debtor_code: 'C0118', debtor_name: 'KEDAI RUNCIT ANA SALOR', shop_name: 'ANAMART SALOR',
+    remarks: 'Tutup, cuti', gps_lat: 6.05, gps_lng: 102.2, visit_result: 'closed', photo_data: jpeg, lines: [] };
+  ctx.__drive.fail = true;                                          // Drive down: not written, phone retries
+  let r = post({ key: KEY, action: 'submit', docs: [visit] }).results[0];
+  assert.equal(r.ok, false);
+  assert.equal(r.retry, true);
+  assert.ok(!obj('Docs').some((d) => d.uuid === 'u-visit-1'));
+  ctx.__drive.fail = false;
+  r = post({ key: KEY, action: 'submit', docs: [visit] }).results[0];
+  assert.equal(r.ok, true);
+  assert.match(r.doc_no, new RegExp(`^VISIT-${yymm}-000\\d$`));
+  const d = obj('Docs').find((x) => x.uuid === 'u-visit-1');
+  assert.equal(d.visit_result, 'closed');
+  assert.equal(d.remarks, 'Tutup, cuti');
+  assert.equal(d.gps_lat, 6.05);
+  assert.match(d.photo, /^https:\/\/drive\.google\.com\/file\/d\//);
+  const folder = Object.values(ctx.__drive.folders)[0];
+  assert.equal(folder.name, 'TSI Sales photos');
+  assert.equal(Buffer.from(folder.files.at(-1).bytes).toString(), 'fake jpeg bytes');
+  assert.match(folder.files.at(-1).name, /C0118 KEDAI RUNCIT ANA SALOR\.jpg$/);
+  assert.equal(post({ key: KEY, action: 'submit', docs: [visit] }).results[0].duplicate, true);   // no second photo
+  assert.equal(folder.files.length, 1);
+  // Without a photo; bad result; lines not allowed
+  assert.equal(post({ key: KEY, action: 'submit', docs: [{ ...visit, uuid: 'u-visit-2', photo_data: '', visit_result: 'no_sales' }] }).results[0].ok, true);
+  assert.equal(post({ key: KEY, action: 'submit', docs: [{ ...visit, uuid: 'u-visit-3', visit_result: 'x' }] }).results[0].ok, false);
+  assert.equal(post({ key: KEY, action: 'submit', docs: [{ ...visit, uuid: 'u-visit-4', lines: [{ item_code: 'ORI', qty: 1 }] }] }).results[0].ok, false);
+  // Last visit today, and in the records with its result + photo
+  const b = get({ action: 'bootstrap', key: KEY });
+  assert.equal(b.debtors.find((x) => x.code === 'C0118').last_visit.length, 10);
+  const rec = get({ action: 'records', key: KEY, customer: 'C0118', type: 'VISIT' }).records;
+  assert.equal(rec.length, 2);
+  assert.ok(rec.some((x) => x.visit_result === 'closed' && x.photo.startsWith('https://')));
+  assert.match(ctx.setupPhotos(), /Photos are saved in: https:\/\/drive\.google\.com\/drive\/folders\/folder1/); // same folder
+});
+
 test('records: imported Form visits + app docs with lines, filters', () => {
   const t = (p) => get({ action: 'records', key: KEY, from: '2025-01-01', to: '2030-12-31', ...p });
   const all = t({});
   assert.equal(all.ok, true);
   assert.equal(all.records.length, obj('Docs').length);
   assert.ok(all.records.every((r, i, a) => i === 0 || a[i - 1].datetime >= r.datetime)); // newest first
-  const form = all.records.find((r) => r.debtor_name === 'KEDAI RUNCIT ANA SALOR');
+  const form = all.records.find((r) => r.debtor_name === 'KEDAI RUNCIT ANA SALOR' && r.doc_type === 'FORM');
   assert.equal(form.source, 'form');
   assert.equal(form.total_amount, null);
   assert.deepEqual(form.lines.map((l) => [l.item_code, l.qty, l.expiry_date]),
@@ -268,7 +306,7 @@ test('records: imported Form visits + app docs with lines, filters', () => {
   assert.equal(t({ type: 'FORM' }).records.length, 3);
   assert.ok(t({ type: 'CN' }).records.every((r) => r.doc_type === 'CN'));
   assert.ok(t({ agent: 'zurina' }).records.every((r) => r.agent === 'Zurina'));
-  assert.ok(t({ q: 'c0118' }).records.length === 1);
+  assert.ok(t({ q: 'c0118', type: 'FORM' }).records.length === 1);
   const yie = t({ customer: 'C0001' }).records;                 // customer card: one shop, exact id
   assert.ok(yie.length >= 3 && yie.every((r) => r.debtor_code === 'C0001'));
   assert.ok(yie.some((r) => r.doc_type === 'CON') && yie.some((r) => r.doc_type === 'FORM'));
