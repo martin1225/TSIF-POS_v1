@@ -9,11 +9,11 @@ import { DateField } from '../components/date-field.jsx';
 import { db } from '../db.js';
 import { apiGet } from '../api.js';
 import { onSyncChange, syncNow } from '../sync.js';
-import { DOC_LABELS, docNumber, fmtDateTime, fmtDate, rm } from '../docs.js';
+import { DOC_LABELS, docNumber, fmtDateTime, rm } from '../docs.js';
 import { printDoc } from '../print/index.js';
+import { RecordCard } from '../components/record-card.jsx';
 
 const STATUS = { pending: ['Not sent', 'warn'], synced: ['Sent', 'ok'], error: ['Error', 'err'] };
-const LINE_LABEL = { SOLD: '', CONSIGN: '', RETURN_EXPIRED: 'expired returned', FORM: '' };
 
 function startOfToday() { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
 /** Local date as YYYY-MM-DD, `back` days before today. */
@@ -179,42 +179,10 @@ function AllRecords({ cfg, master }) {
         {msg && <p class="err">{msg}</p>}
       </section>
 
-      {recs.map((r) => {
-        const isOpen = open === r.id;
-        return (
-          <section class="card doc record" key={r.id} onClick={() => setOpen(isOpen ? null : r.id)}>
-            <div class="row between">
-              <b>{r.source === 'app' ? r.doc_no : 'Google Form'}</b>
-              <span class={`chip ${r.doc_type === 'CS' ? 'ok' : r.doc_type === 'CN' || r.doc_type === 'CON' ? 'warn' : ''}`}>
-                {r.doc_type === 'FORM' ? 'Form visit' : DOC_LABELS[r.doc_type]}
-              </span>
-            </div>
-            <div>{fmtDateTime(r.datetime)} · {r.agent}</div>
-            <div><b>{r.debtor_name}</b>{r.shop_name && r.shop_name !== r.debtor_name ? ` · ${r.shop_name}` : ''}</div>
-            <div class="row between">
-              <span>{r.total_qty} unit{r.total_amount != null ? ` · RM ${rm(r.total_amount)}` : ''}
-                {r.doc_type === 'CS' && r.price_tier === 'consign' ? ' (consignment price)' : ''}</span>
-              <small>{isOpen ? '▲' : '▼'}</small>
-            </div>
-            {isOpen && (
-              <div class="lines" onClick={(e) => e.stopPropagation()}>
-                {r.lines.map((l, i) => (
-                  <div class="row between" key={i}>
-                    <span>{l.item_name}{LINE_LABEL[l.line_type] ? ` (${LINE_LABEL[l.line_type]})` : ''}
-                      {l.expiry_date ? <small> · exp {fmtDate(l.expiry_date)}</small> : ''}</span>
-                    <span>{l.qty}{l.line_type !== 'FORM' ? ` × ${rm(l.unit_price)} = ${rm(l.amount)}` : ''}</span>
-                  </div>
-                ))}
-                {!r.lines.length && <small>No item lines.</small>}
-                {r.remarks && <p class="hint">Remarks: {r.remarks}</p>}
-                {r.source === 'app' && (
-                  <button class="btn small" onClick={() => printDoc(cfg, r, master.settings).catch((e) => setMsg('Print failed: ' + e.message))}>🖨️ Reprint</button>
-                )}
-              </div>
-            )}
-          </section>
-        );
-      })}
+      {recs.map((r) => (
+        <RecordCard key={r.id} r={r} open={open === r.id} onToggle={() => setOpen(open === r.id ? null : r.id)}
+          cfg={cfg} settings={master.settings} onMsg={setMsg} />
+      ))}
       {res && !recs.length && <p class="center">No records.</p>}
     </div>
   );

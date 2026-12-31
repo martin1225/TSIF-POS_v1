@@ -3,19 +3,18 @@
 // a new document for it.
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { db } from '../db.js';
-import { rankRoutes, agoText } from '../routes.js';
-import { DRAFT_KEY, emptyDraft } from './newdoc.jsx';
+import { rankRoutes, agoText, mapUrl } from '../routes.js';
+import { startDraftFor } from './newdoc.jsx';
 
 const ROUTE_KEY = 'tsi.route';
 const todayIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-const mapUrl = (d) => d.maps || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${d.shop || d.name} Kelantan`)}`;
 
 /** The route last opened, so the Route tab reopens it. */
 export const savedRoute = () => { try { return localStorage.getItem(ROUTE_KEY) || ''; } catch { return ''; } };
 export const saveRoute = (n) => { try { n ? localStorage.setItem(ROUTE_KEY, n) : localStorage.removeItem(ROUTE_KEY); } catch { /* private mode */ } };
 
 /** name: the open route ('' = the list); onOpen(name) / onAll() change it (the app keeps it in its Back history). */
-export function RoutePlan({ master, name, onOpen, onAll, onVisit }) {
+export function RoutePlan({ master, name, onOpen, onAll, onVisit, onCard }) {
   // Back to the list (by Back or "All routes"): don't reopen that route next time.
   useEffect(() => { if (!name) saveRoute(''); }, [name]);
   const [doneToday, setDoneToday] = useState(new Set()); // customer codes with a document today on this phone
@@ -69,15 +68,7 @@ export function RoutePlan({ master, name, onOpen, onAll, onVisit }) {
   const visited = route.stops.filter((s) => doneToday.has(s.debtor.code) || s.days === 0).length;
 
   function startVisit(d) {
-    let draft = {};
-    try { draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}'); } catch { /* ignore */ }
-    const busy = draft.debtorId && draft.debtorId !== d.id &&
-      (Object.values(draft.qty || {}).some((q) => q > 0) || (draft.others || []).length);
-    if (busy && !confirm('You have an unsaved document for another customer. Replace it?')) return;
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({
-      ...emptyDraft(), debtorId: d.id, tier: d.tier || 'cash', shop: d.shop || '', exp: { ...(d.exp || {}) },
-    }));
-    onVisit();
+    if (startDraftFor(d)) onVisit();
   }
 
   return (
@@ -105,6 +96,7 @@ export function RoutePlan({ master, name, onOpen, onAll, onVisit }) {
             <div class="hint">Last visit: {agoText(doneNow ? 0 : s.days)}</div>
             <div class="row">
               <a class="btn small" href={mapUrl(d)} target="_blank" rel="noopener">📍 Map</a>
+              <button class="btn small" onClick={() => onCard(d.code)}>👤 Card</button>
               <button class="btn small primary" onClick={() => startVisit(d)}>➕ Visit</button>
             </div>
           </section>

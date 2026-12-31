@@ -25,7 +25,7 @@
  * Endpoints (all need the shared API key):
  *   GET  ?action=ping&key=KEY        → { ok, time }
  *   GET  ?action=bootstrap&key=KEY   → { ok, debtors, items, agents, settings }
- *   GET  ?action=records&key=KEY&from=&to=&agent=&type=&q=  → { ok, records, truncated }
+ *   GET  ?action=records&key=KEY&from=&to=&agent=&type=&q=&customer=  → { ok, records, truncated }
  *   POST body (text/plain JSON):
  *        { key, action:"submit", docs:[ doc, ... ] }
  *        → { ok, results:[ { uuid, ok, doc_no, duplicate, error } ] }
@@ -276,6 +276,7 @@ function bootstrap_() {
     var s = shelf[id] || { stock: {}, exp: {} };
     debtors.push({ code: id, name: name, shop: String(r.shop || '').trim(),
       area: String(r.area || '').trim(), tier: isTrue_(r.consign_price) ? 'consign' : 'cash',
+      phone: String(r.phone || '').trim(),
       stock: s.stock, exp: s.exp, maps: String(r.maps_link || r.maps_link_2 || '').trim(),
       last_visit: lastVisit[id] ? Utilities.formatDate(lastVisit[id], TZ, 'yyyy-MM-dd') : '' });
   });
@@ -518,7 +519,8 @@ StockBook_.prototype.apply = function (docNo, d) {
 
 /**
  * GET ?action=records&key=K&from=YYYY-MM-DD&to=YYYY-MM-DD&agent=&q=&type=
- *   type: '' (all) | CS | CN | FORM (older Google Form visits)
+ *   type: '' (all) | CON | CS | CN | FORM (older Google Form visits)
+ *   customer: one customer_id only (the app's customer card)
  *   q: text to find in customer / shop name, customer id or document number
  * Newest first. Default range: the last 7 days. At most RECORDS_LIMIT records.
  */
@@ -530,12 +532,14 @@ function listRecords_(p) {
   var agent = String(p.agent || '').trim().toLowerCase();
   var q = String(p.q || '').trim().toUpperCase();
   var type = String(p.type || '').toUpperCase();
+  var customer = String(p.customer || '').trim();
 
   var out = [];
   readTable_(ss.getSheetByName(TAB.DOCS)).forEach(function (r) {
     var dt = toDate_(r.datetime);
     if (!dt || dt < start || dt >= end) return;
     if (type && String(r.doc_type) !== type) return;
+    if (customer && String(r.debtor_code || '').trim() !== customer) return;
     if (agent && String(r.agent).trim().toLowerCase() !== agent) return;
     if (q && [r.debtor_name, r.shop_name, r.debtor_code, r.doc_no, r.temp_no].join(' ').toUpperCase().indexOf(q) < 0) return;
     var isForm = String(r.doc_type) === 'FORM';

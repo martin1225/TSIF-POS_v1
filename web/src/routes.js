@@ -3,6 +3,9 @@
 // is `everyDays` or more days ago, or it was never visited.
 
 const DAY = 864e5;
+
+/** The shop's map link, or a Google Maps search for it when the sheet has none. */
+export const mapUrl = (d) => d.maps || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${d.shop || d.name} Kelantan`)}`;
 const dayNum = (iso) => Math.floor(Date.parse(iso + 'T00:00:00Z') / DAY);
 
 /** Days from `iso` (YYYY-MM-DD) to `today`; null when never visited. */

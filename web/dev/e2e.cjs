@@ -217,6 +217,35 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.goBack();                                   // Route tab → New
     await page.locator('.choose').waitFor();
     assert.ok(page.url().startsWith('http://localhost:4173/'), 'still in the app');
+
+    // --- Customer card: shelf now, POSM, documents with reprint, start a statement
+    await page.getByRole('button', { name: /Customers/ }).click();
+    await page.getByPlaceholder(/Search customer/).fill('contoh satu');
+    await page.locator('.matches li').first().click();
+    const shelfCard = page.locator('.card').filter({ hasText: 'On the shelf now' });
+    await shelfCard.waitFor();
+    const shelfText = await shelfCard.innerText();
+    assert.match(shelfText, /Kerepek Ubi Masin 150g[\s\S]*exp 18\/06\/2027[\s\S]*6/);
+    assert.match(shelfText, /12 packs · stock value\s+RM 57\.60/);
+    assert.match(shelfText, /Rack\s+1/);
+    assert.match(shelfText, /POSM value\s+RM 100\.00/);
+    assert.equal(await page.getByRole('link', { name: /WhatsApp/ }).getAttribute('href'), 'https://wa.me/60139876543');
+    await page.getByText(`CON-${yymm}-0001`).waitFor({ timeout: 15000 });     // documents from the sheet
+    await page.getByText(`CS-${yymm}-0001`).waitFor();
+    await page.locator('h3.section', { hasText: 'Documents (2)' }).waitFor({ timeout: 15000 }); // sheet + phone, no duplicates
+    await page.screenshot({ path: `${shots}/8-customer.png`, fullPage: true });
+    await clearPrinted();
+    await page.getByText(`CON-${yymm}-0001`).click();
+    await page.getByRole('button', { name: /Reprint/ }).click();
+    await page.waitForFunction(() => window.__printed.slice(-4).join() === '29,86,66,0');
+    assert.ok((await printed()).includes('CONSIGNMENT STATEMENT'));
+    await page.getByRole('button', { name: /Statement/ }).click();             // start one from the card
+    await page.locator('.doctype').getByText('Consignment Statement').waitFor();
+    assert.equal(await page.locator('.line').nth(0).locator('.stepper input').inputValue(), '6'); // totals from the card
+    await page.goBack();                                                        // → type choice
+    await page.goBack();                                                        // → the card
+    await shelfCard.waitFor();
+    console.log('Customer card OK');
     console.log('E2E passed');
   } finally {
     await browser.close();

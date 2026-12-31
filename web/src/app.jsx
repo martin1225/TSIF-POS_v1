@@ -8,17 +8,19 @@ import { Setup } from './screens/setup.jsx';
 import { NewDoc } from './screens/newdoc.jsx';
 import { History } from './screens/history.jsx';
 import { RoutePlan, savedRoute, saveRoute } from './screens/route.jsx';
+import { Customers } from './screens/customer.jsx';
 import { useBack } from './back.js';
 
 export function App() {
   const [cfg, setCfg] = useState(getConfig);
   const [master, setMaster] = useState(null);
   // Screens visited, so Back returns to the previous one: ['new'], ['new', 'route', 'route:KB 2', 'new'], …
-  // ('route:NAME' = that route's shop list.)
+  // ('route:NAME' = that route's shop list, 'customers:C0001' = that customer's card.)
   const [tabs, setTabs] = useState(['new']);
   const top = tabs[tabs.length - 1];
   const tab = top.split(':')[0];
   const routeName = top.startsWith('route:') ? top.slice(6) : '';
+  const custCode = top.startsWith('customers:') ? top.slice(10) : '';
   const setTab = (t) => setTabs(t === 'new' ? ['new']
     : t === 'route' && savedRoute() ? ['new', 'route', `route:${savedRoute()}`] : ['new', t]);
   const openTab = (t) => setTabs((old) => (old[old.length - 1] === t ? old : [...old, t]));
@@ -72,6 +74,10 @@ export function App() {
         {current === 'route' && <RoutePlan {...props} name={routeName}
           onOpen={(n) => { saveRoute(n); openTab(`route:${n}`); }}
           onAll={() => { saveRoute(''); setTabs((old) => (old.at(-2) === 'route' ? old.slice(0, -1) : ['new', 'route'])); }}
+          onVisit={() => { setNewKey((k) => k + 1); openTab('new'); }}
+          onCard={(c) => openTab(`customers:${c}`)} />}
+        {current === 'customers' && <Customers {...props} code={custCode}
+          onOpen={(c) => openTab(`customers:${c}`)}
           onVisit={() => { setNewKey((k) => k + 1); openTab('new'); }} />}
         {current === 'history' && <History {...props} />}
         {current === 'setup' && <Setup {...props} onDone={() => setTab('new')} />}
@@ -79,10 +85,11 @@ export function App() {
 
       {ready && (
         <nav class="tabs">
-          <button class={current === 'new' ? 'on' : ''} onClick={() => setTab('new')}>➕ New</button>
-          <button class={current === 'route' ? 'on' : ''} onClick={() => { loadMaster().then(setMaster); setTab('route'); }}>🗺️ Route</button>
-          <button class={current === 'history' ? 'on' : ''} onClick={() => setTab('history')}>📄 History</button>
-          <button class={current === 'setup' ? 'on' : ''} onClick={() => setTab('setup')}>⚙️ Settings</button>
+          <button class={current === 'new' ? 'on' : ''} onClick={() => setTab('new')}><span>➕</span>New</button>
+          <button class={current === 'route' ? 'on' : ''} onClick={() => { loadMaster().then(setMaster); setTab('route'); }}><span>🗺️</span>Route</button>
+          <button class={current === 'customers' ? 'on' : ''} onClick={() => { loadMaster().then(setMaster); setTab('customers'); }}><span>👤</span>Customers</button>
+          <button class={current === 'history' ? 'on' : ''} onClick={() => setTab('history')}><span>📄</span>History</button>
+          <button class={current === 'setup' ? 'on' : ''} onClick={() => setTab('setup')}><span>⚙️</span>Settings</button>
         </nav>
       )}
     </div>

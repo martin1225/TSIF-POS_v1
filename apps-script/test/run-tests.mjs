@@ -111,6 +111,7 @@ test('bootstrap: customers by id (no Closed), stock, expiry, tier', () => {
   assert.deepEqual({ ...yie.stock }, { ORI: 5, CUR: 5, KBO: 40 });
   assert.deepEqual({ ...yie.exp }, { ORI: '2026-01-16' });
   assert.equal(yie.tier, 'cash');
+  assert.equal(yie.phone, '');
   assert.ok(b.items.find((i) => i.code === 'KBO'));
   assert.equal(b.settings.migrated_at, undefined);
   assert.equal(yie.maps, 'https://maps.app.goo.gl/yie');
@@ -268,6 +269,10 @@ test('records: imported Form visits + app docs with lines, filters', () => {
   assert.ok(t({ type: 'CN' }).records.every((r) => r.doc_type === 'CN'));
   assert.ok(t({ agent: 'zurina' }).records.every((r) => r.agent === 'Zurina'));
   assert.ok(t({ q: 'c0118' }).records.length === 1);
+  const yie = t({ customer: 'C0001' }).records;                 // customer card: one shop, exact id
+  assert.ok(yie.length >= 3 && yie.every((r) => r.debtor_code === 'C0001'));
+  assert.ok(yie.some((r) => r.doc_type === 'CON') && yie.some((r) => r.doc_type === 'FORM'));
+  assert.equal(t({ customer: 'C000' }).records.length, 0);
   assert.equal(get({ action: 'records', key: KEY, from: '2025-05-13', to: '2025-05-13' }).records.length, 1);
   assert.ok(get({ action: 'records', key: KEY }).records.every((r) => r.source === 'app')); // default: last 7 days
 });

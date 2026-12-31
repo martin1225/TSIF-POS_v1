@@ -25,6 +25,23 @@ const loadDraft = () => {
 };
 const isPosm = (item) => item.kind === 'posm';
 
+/**
+ * Starts a new document for this customer (from Route or the customer card), keeping
+ * the customer's expiry dates and, for a statement, the shelf totals. type: 'CON', 'CS'
+ * or null (choose on the New screen). Returns false if the rep keeps the current draft.
+ */
+export function startDraftFor(d, type = null) {
+  let draft = {};
+  try { draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}'); } catch { /* ignore */ }
+  if (draft.dirty && draft.debtorId !== d.id &&
+    !confirm('You have an unsaved document for another customer. Replace it?')) return false;
+  localStorage.setItem(DRAFT_KEY, JSON.stringify({
+    ...emptyDraft(), type, debtorId: d.id, tier: d.tier || 'cash', shop: d.shop || '', exp: { ...(d.exp || {}) },
+    qty: type === 'CON' ? shelfQty(d) : {},
+  }));
+  return true;
+}
+
 /** The shop's shelf as last recorded: the starting point of a statement. */
 function shelfQty(debtor) {
   const q = {};
@@ -56,7 +73,8 @@ export function NewDoc({ cfg, master }) {
   // Consignment stock on this shop's shelf (from the Stock tab; blank with an older server).
   const shelf = (code) => (debtor && debtor.stock && debtor.stock[code] != null ? debtor.stock[code] : null);
   const upd = (patch) => setF((old) => ({ ...old, ...patch }));
-  const updMap = (key, code, v) => setF((old) => ({ ...old, [key]: { ...old[key], [code]: v } }));
+  // dirty: the rep changed something (so starting another customer's visit asks first).
+  const updMap = (key, code, v) => setF((old) => ({ ...old, dirty: true, [key]: { ...old[key], [code]: v } }));
 
   // Ask for GPS early so it is ready when the rep presses save (never blocks saving).
   useEffect(() => {
@@ -233,7 +251,7 @@ export function NewDoc({ cfg, master }) {
 
             {!con && <h4>Other items (not in the list)</h4>}
             {!con && f.others.map((o, i) => {
-              const set = (patch) => upd({ others: f.others.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+              const set = (patch) => upd({ dirty: true, others: f.others.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
               return (
                 <div class="line other" key={i}>
                   <div class="lname">
@@ -281,7 +299,7 @@ export function NewDoc({ cfg, master }) {
 
           <section class="card">
             <label>Remarks</label>
-            <textarea rows="2" value={f.remarks} onInput={(e) => upd({ remarks: e.target.value })} />
+            <textarea rows="2" value={f.remarks} onInput={(e) => upd({ remarks: e.target.value, dirty: true })} />
           </section>
 
           <div class="spacer" />

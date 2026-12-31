@@ -17,6 +17,10 @@ Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/a
      last time, plus the racks / baskets / strips) or **Cash Sale** (what the shop paid for).
    - Search the customer. Expiry dates are filled in from the last visit.
      Tap a date to change it: tap the year, the month, then the day.
+   - **Customers** tab: search a shop to open its card: what is on its shelf now (packs, expiry
+     dates, stock value, display material on loan), map / call / WhatsApp, the last visit, buttons
+     to start a Statement or Cash Sale, and every document for the shop (tap one for its lines and
+     **Reprint**). Route stops have a **👤 Card** button too. Documents need internet; the shelf works offline.
    - The phone's **Back** button goes to the previous screen (form → document type → the tab before);
      it only leaves the app from the first screen.
    - Use + / − for quantities, add *Other items* if needed, then **Save & Print**.

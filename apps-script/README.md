@@ -104,7 +104,7 @@ This keeps the **same URL**. ("New deployment" would create a new URL, and every
 |---|---|
 | `GET ?action=ping&key=K` | `{ok, time}` |
 | `GET ?action=bootstrap&key=K` | `{ok, debtors:[{code (customer_id),name,shop,area,tier,stock:{ORI:5},exp:{ORI:"2027-01-31"}}], items:[{code,name,price_consign,price_cash}], agents:[{name,initial}], settings:{...}}` |
-| `GET ?action=records&key=K&from=YYYY-MM-DD&to=YYYY-MM-DD&agent=&type=&q=` | `{ok, records:[…], truncated}` — every transaction, newest first, max 500. Default range: last 7 days. `type`: `CS`, `CN` or `FORM` (old Google Form visits). Used by History → All records. |
+| `GET ?action=records&key=K&from=YYYY-MM-DD&to=YYYY-MM-DD&agent=&type=&q=` | `{ok, records:[…], truncated}` — every transaction, newest first, max 500. Default range: last 7 days. `type`: `CON`, `CS`, `CN` or `FORM` (old Google Form visits); `customer`: one customer_id (the customer card). Used by History → All records and the customer card. |
 | `POST` (body `text/plain`) `{key, action:"submit", docs:[doc…]}` | `{ok, results:[{uuid, ok, doc_no, duplicate, error}]}` |
 
 A doc looks like this:
