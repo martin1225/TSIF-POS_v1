@@ -9,7 +9,9 @@ const assert = require('assert/strict');
 const root = path.join(__dirname, '..');
 const shots = path.join(__dirname, 'shots');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0'); })();
+// Document numbers use the month in Malaysia (the server's time zone).
+const yymm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kuala_Lumpur', year: '2-digit', month: '2-digit' })
+  .formatToParts(new Date()).filter((p) => p.type !== 'literal').reverse().map((p) => p.value).join('');
 
 (async () => {
   const mock = spawn('node', ['dev/mock-server.mjs'], { cwd: root, env: { ...process.env, PORT: '8787', DELAY: '200' } });
@@ -24,7 +26,7 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
         await wait(200);
       }
     }
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ['geolocation'], geolocation: { latitude: 6.1254, longitude: 102.2381 } });
+    const ctx = await browser.newContext({ timezoneId: 'Asia/Kuala_Lumpur', viewport: { width: 390, height: 844 }, permissions: ['geolocation'], geolocation: { latitude: 6.1254, longitude: 102.2381 } });
     // Fake BLE printer: records every byte the app writes.
     await ctx.addInitScript(() => {
       window.__printed = [];
@@ -366,6 +368,63 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.getByPlaceholder(/Search customer/).fill('baru ujian');
     assert.equal(await page.locator('.matches li').filter({ hasText: 'BARU UJIAN' }).count(), 0);
     console.log('Accounts OK');
+
+    // --- Credit Note: reason, original sale, items at the customer's price; shelf unchanged
+    await page.locator('nav.tabs button').first().click();
+    if (await page.getByRole('button', { name: /New document/ }).isVisible()) await page.getByRole('button', { name: /New document/ }).click();
+    while (!(await page.locator('.choose').isVisible())) await page.goBack();
+    await page.locator('.big.crn').click();
+    await page.locator('.doctype').getByText('Credit Note').waitFor();
+    await page.getByPlaceholder(/Search customer/).fill('contoh satu');
+    await page.locator('.matches li').first().click();
+    await page.getByRole('button', { name: /Save & Print/ }).click();
+    await page.getByText('Choose the reason for the credit note.').waitFor();
+    await page.locator('.form select').first().selectOption('Expired');
+    await page.getByPlaceholder('e.g. CS-2612-0004').fill(`cs-${yymm}-0001`);
+    await page.locator('.line').nth(0).getByLabel('More').click({ clickCount: 2 });
+    await page.getByRole('button', { name: /Add other item/ }).click();
+    await page.locator('.line.other input').first().fill('Overcharge');
+    await page.locator('.line.other input.price').fill('1.50');
+    await page.locator('.line.other').getByLabel('More').click();
+    assert.match(await page.locator('.savebar').innerText(), /Credit[\s\S]*RM 11\.10/);   // 2 × 4.80 + 1.50
+    await page.screenshot({ path: `${shots}/12-credit-note.png`, fullPage: true });
+    await clearPrinted();
+    await page.getByRole('button', { name: /Save & Print/ }).click();
+    await page.getByText('✅ Saved').waitFor();
+    await page.waitForFunction(() => window.__printed.slice(-4).join() === '29,86,66,0');
+    const cnText = await printed();
+    for (const t of ['CREDIT NOTE', `CS-${yymm}-0001`, 'Reason: Expired', 'CREDITED TO THE SHOP', 'Overcharge']) assert.ok(cnText.includes(t), t);
+    assert.match(cnText, /CREDIT RM:\s+11\.10/);
+    await page.getByText('Sent to office.').waitFor({ timeout: 15000 });
+    assert.match(await page.locator('.docno').innerText(), new RegExp(`^CN-${yymm}-\\d{4}$`));
+    const crnRow = (await table('Docs')).find((x) => x.doc_type === 'CRN');
+    assert.equal(crnRow.reason, 'Expired');
+    assert.equal(crnRow.ref_doc, `CS-${yymm}-0001`);
+    assert.equal(crnRow.total_amount, 11.1);
+    const shelfNow = (await table('Stock')).find((x) => x.customer_id === 'C0900' && x.item_code === 'ORI').qty;
+    assert.equal(shelfNow, 6, 'credit note does not change the shelf');
+
+    // --- Statement with expired stock taken back: recorded apart, shelf = the count
+    await page.getByRole('button', { name: /New document/ }).click();
+    await page.getByText('Consignment Statement').click();
+    await page.locator('.doctype').getByText('Consignment Statement').waitFor();
+    if (!(await page.locator('.line.ret').count())) {
+      await page.getByPlaceholder(/Search customer/).fill('contoh satu');
+      await page.locator('.matches li').first().click();
+    }
+    await page.locator('.line.ret').nth(0).getByLabel('More').click({ clickCount: 2 });
+    assert.match(await page.locator('.savebar').innerText(), /12 on the shelf · value · 2 taken back/);
+    await clearPrinted();
+    await page.getByRole('button', { name: /Save & Print/ }).click();
+    await page.getByText('✅ Saved').waitFor();
+    await page.waitForFunction(() => window.__printed.slice(-4).join() === '29,86,66,0');
+    assert.ok((await printed()).includes('EXPIRED / DAMAGED TAKEN BACK'));
+    await page.getByText('Sent to office.').waitFor({ timeout: 15000 });
+    const lastCon = (await table('Docs')).filter((x) => x.doc_type === 'CON').at(-1);
+    assert.equal(lastCon.total_qty, 12);
+    assert.ok((await table('DocLines')).some((x) => x.doc_no === lastCon.doc_no && x.line_type === 'RETURN_EXPIRED' && x.qty === 2));
+    assert.equal((await table('Stock')).find((x) => x.customer_id === 'C0900' && x.item_code === 'ORI').qty, 6);
+    console.log('Credit note OK');
     console.log('E2E passed');
   } finally {
     await browser.close();

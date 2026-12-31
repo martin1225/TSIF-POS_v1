@@ -5,7 +5,7 @@
 
 export const WIDTH = 32;
 const SEP = '-'.repeat(WIDTH);
-const TITLES = { CON: 'CONSIGNMENT STATEMENT', CN: 'CONSIGNMENT NOTE', CS: 'CASH SALE', CLS: 'ACCOUNT CLOSING' };
+const TITLES = { CON: 'CONSIGNMENT STATEMENT', CN: 'CONSIGNMENT NOTE', CS: 'CASH SALE', CLS: 'ACCOUNT CLOSING', CRN: 'CREDIT NOTE' };
 
 const p2 = (n) => String(n).padStart(2, '0');
 const money = (n) => (Number(n) || 0).toFixed(2);
@@ -90,6 +90,12 @@ export function receiptLines(doc, s = {}, copyLabel = '') {
   const closing = doc.doc_type === 'CLS';
   if (statement) add('STOCK ON YOUR SHELF NOW', { b: true });
   if (closing) add('STOCK COLLECTED FROM THE SHOP', { b: true });
+  const credit = doc.doc_type === 'CRN';
+  if (credit) {
+    if (doc.ref_doc) add(lr('Original sale:', doc.ref_doc));
+    if (doc.reason) addWrapped('Reason: ' + doc.reason);
+    add('CREDITED TO THE SHOP', { b: true });
+  }
   if (doc.doc_type === 'CN') add('STOCK CONSIGNED', { b: true });
   // Detail line: " Exp 18/06/27" (13) + qty x price (9) + amount (9) = 31 columns.
   add(lr('Item', 'Qty x RM' + 'Amount'.padStart(10)));
@@ -103,7 +109,7 @@ export function receiptLines(doc, s = {}, copyLabel = '') {
   const qty = main.reduce((n, l) => n + l.qty, 0);
   const total = r2(main.reduce((n, l) => n + r2(l.qty * l.unit_price), 0));
   add(lr('Total qty:', String(qty)));
-  add(lr(statement || closing ? 'STOCK VALUE RM:' : 'TOTAL RM:', money(total)), { b: true, big: true });
+  add(lr(statement || closing ? 'STOCK VALUE RM:' : credit ? 'CREDIT RM:' : 'TOTAL RM:', money(total)), { b: true, big: true });
 
   if (posm.length) {
     add(SEP);
@@ -118,9 +124,10 @@ export function receiptLines(doc, s = {}, copyLabel = '') {
 
   if (ret.length) {
     add(SEP);
-    add('EXPIRED STOCK RETURNED', { b: true });
+    add(statement ? 'EXPIRED / DAMAGED TAKEN BACK' : 'EXPIRED STOCK RETURNED', { b: true });
     for (const l of ret) add(lr(l.item_name, (l.expiry_date ? dmy(l.expiry_date) + ' ' : '') + String(l.qty).padStart(4)));
     add(lr('Total returned:', String(ret.reduce((n, l) => n + l.qty, 0))));
+    if (statement) addWrapped('Not in the shelf total above; not charged.');
   }
 
   if (doc.remarks) {

@@ -79,6 +79,15 @@ recommended. A shop's last visit is its newest document, old Google Form visits 
 **📍 Map** (the customer's `maps_link`, else `maps_link_2`) and **➕ Visit**, which opens New with that
 customer picked.
 
+### Credit notes and expired stock
+
+- **Credit Note** (`doc_type` `CRN`, numbered `CN-yymm-nnnn` on the CN counter, after any older
+  consignment notes): lines `CREDIT`, columns **reason** and **ref_doc** (the original Cash Sale, if
+  given). It records money owed back to the shop and never changes Stock.
+- **Expired / damaged taken back** on a Consignment Statement: `RETURN_EXPIRED` lines (amount 0).
+  They do not change Stock: the statement's SHELF lines are the counted total.
+- A document number already in Docs is never given out again (e.g. after a Counters row is deleted).
+
 ### New accounts and closing accounts
 
 - **New account** (app: Customers → ➕ New customer): the app sends a `NEW` document; the server adds a

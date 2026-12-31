@@ -1,20 +1,25 @@
 // New document: type → customer → items → notes → save.
 //   CON  Consignment Statement: the rep counts the shelf and enters the TOTAL now on it
 //        (filled in from last time), plus the POSM (racks, baskets, strips) there.
+//        Expired / damaged packs taken off the shelf are recorded apart (not in the total).
 //   CS   Cash Sale: what the shop paid for.
+//   CRN  Credit Note (numbered CN-…): money credited back to the shop for paid goods returned
+//        or an overcharge. It never changes the shelf count.
 // The half-filled form is kept in localStorage, so nothing is lost if Android
 // closes the app in the middle of a visit.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { DebtorPicker } from '../components/debtor-picker.jsx';
 import { Stepper } from '../components/stepper.jsx';
-import { DOC_LABELS, docNumber, rm, round2, saveDoc, tempNo, totals, uuid } from '../docs.js';
+import { CREDIT_REASONS, DOC_LABELS, docNumber, rm, round2, saveDoc, tempNo, totals, uuid } from '../docs.js';
+import { db } from '../db.js';
 import { printDoc } from '../print/index.js';
 import { connect as connectPrinter } from '../print/ble.js';
 import { useBack } from '../back.js';
 import { DateField } from '../components/date-field.jsx';
 
 export const DRAFT_KEY = 'tsi.draft';
-export const emptyDraft = () => ({ type: null, debtorId: null, tier: 'cash', shop: '', qty: {}, exp: {}, others: [], remarks: '' });
+// ret: expired / damaged taken back (statement). reason, ref: credit note reason and original sale no.
+export const emptyDraft = () => ({ type: null, debtorId: null, tier: 'cash', shop: '', qty: {}, exp: {}, others: [], remarks: '', ret: {}, reason: '', ref: '' });
 const loadDraft = () => {
   try {
     const d = { ...emptyDraft(), ...JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}') };
@@ -70,6 +75,14 @@ export function NewDoc({ cfg, master }) {
   const products = master.items.filter((i) => !isPosm(i));
   const posm = master.items.filter(isPosm);
   const con = f.type === 'CON';
+  const crn = f.type === 'CRN';
+  // This customer's cash sales on this phone: suggestions for a credit note's "original sale".
+  const [sales, setSales] = useState([]);
+  useEffect(() => {
+    if (!crn || !debtor) return;
+    db.docs.filter((x) => x.debtor_code === debtor.code && x.doc_type === 'CS').toArray()
+      .then((l) => setSales(l.sort((a, b) => (a.datetime < b.datetime ? 1 : -1)).map((x) => x.doc_no || x.temp_no)));
+  }, [crn, debtor && debtor.code]);
   // Consignment stock on this shop's shelf (from the Stock tab; blank with an older server).
   const shelf = (code) => (debtor && debtor.stock && debtor.stock[code] != null ? debtor.stock[code] : null);
   const upd = (patch) => setF((old) => ({ ...old, ...patch }));
@@ -99,7 +112,7 @@ export function NewDoc({ cfg, master }) {
   }
 
   // Quantities mean different things (shelf total vs sold), so they restart on a type change.
-  const setType = (type) => upd({ type, qty: type === 'CON' ? shelfQty(debtor) : {}, others: type === 'CON' ? [] : f.others });
+  const setType = (type) => upd({ type, qty: type === 'CON' ? shelfQty(debtor) : {}, others: type === 'CON' ? [] : f.others, ret: {} });
 
   async function save() {
     setMsg('');
@@ -111,8 +124,10 @@ export function NewDoc({ cfg, master }) {
     if (cfg.printMethod === 'ble') {
       try { await connectPrinter(); } catch { /* reported when printing */ }
     }
+    if (crn && !f.reason) return setMsg('Choose the reason for the credit note.');
+    if (crn && !(t.amount > 0)) return setMsg('Enter what is credited (items, or an "other item" with its amount).');
     if (con ? t.qty === 0 && !confirm('The shelf total is 0 for every item. Save this statement?')
-      : t.qty === 0 && !confirm('No quantities entered. Save as a visit only?')) return;
+      : !crn && t.qty === 0 && !confirm('No quantities entered. Save as a visit only?')) return;
 
     setSaving(true);
     try {
@@ -131,6 +146,8 @@ export function NewDoc({ cfg, master }) {
         gps_lng: gps.current?.lng ?? null,
         printed: 0,
         price_tier: tier,
+        ref_doc: crn ? f.ref.trim().toUpperCase() : '',
+        reason: crn ? f.reason : '',
         lines,
         total_qty: t.qty,
         total_amount: t.amount,
@@ -183,6 +200,7 @@ export function NewDoc({ cfg, master }) {
         )}
         <button class="big con" onClick={() => setType('CON')}>📦<span>Consignment Statement</span></button>
         <button class="big cs" onClick={() => setType('CS')}>💵<span>Cash Sale</span></button>
+        <button class="big crn" onClick={() => setType('CRN')}>↩️<span>Credit Note</span></button>
       </section>
     );
   }
@@ -192,9 +210,11 @@ export function NewDoc({ cfg, master }) {
     <div class="form">
       <div class={`doctype ${f.type.toLowerCase()}`}>
         <b>{DOC_LABELS[f.type]}</b>
-        <button class="link" onClick={() => setType(con ? 'CS' : 'CON')}>
-          Switch to {DOC_LABELS[con ? 'CS' : 'CON']}
-        </button>
+        {!crn && (
+          <button class="link" onClick={() => setType(con ? 'CS' : 'CON')}>
+            Switch to {DOC_LABELS[con ? 'CS' : 'CON']}
+          </button>
+        )}
       </div>
 
       <section class="card">
@@ -204,7 +224,20 @@ export function NewDoc({ cfg, master }) {
           <>
             <label>Shop name</label>
             <input value={f.shop} onInput={(e) => upd({ shop: e.target.value })} />
-            {f.type === 'CS' && (
+            {crn && (
+              <>
+                <label>Reason</label>
+                <select value={f.reason} onChange={(e) => { setMsg(''); upd({ reason: e.target.value, dirty: true }); }}>
+                  <option value="">—</option>
+                  {CREDIT_REASONS.map((r) => <option key={r}>{r}</option>)}
+                </select>
+                <label>Original Cash Sale no. (if any)</label>
+                <input list="sales" value={f.ref} placeholder="e.g. CS-2612-0004"
+                  onInput={(e) => upd({ ref: e.target.value, dirty: true })} />
+                <datalist id="sales">{sales.map((n) => <option key={n} value={n} />)}</datalist>
+              </>
+            )}
+            {f.type !== 'CON' && (
               <>
                 <label>Price</label>
                 <div class="seg">
@@ -224,11 +257,12 @@ export function NewDoc({ cfg, master }) {
       {debtor && (
         <>
           <section class="card">
-            <h3>{con ? 'Stock on the shelf now' : 'Sold (paid in cash)'}</h3>
+            <h3>{con ? 'Stock on the shelf now' : crn ? 'Credited to the shop' : 'Sold (paid in cash)'}</h3>
             <p class="hint">
               {con ? 'Count the shelf and enter the TOTAL there now (after topping up). Filled in from last time. '
-                : 'Sold items are not taken off the shelf here: the next Consignment Statement counts the shelf. '}
-              Expiry date: the stock on the shelf, filled in from the last visit; change it if different.
+                : crn ? 'Paid goods the shop gives back, or an amount to refund (add an "other item", e.g. "Overcharge"). The shelf count is not changed. '
+                  : 'Sold items are not taken off the shelf here: the next Consignment Statement counts the shelf. '}
+              {!crn && 'Expiry date: the stock on the shelf, filled in from the last visit; change it if different.'}
             </p>
             {products.map((item) => {
               const q = f.qty[item.code] || 0;
@@ -236,13 +270,13 @@ export function NewDoc({ cfg, master }) {
               return (
                 <div class="line" key={item.code}>
                   <div class="lname">
-                    <b>{item.name}{shelf(item.code) != null && <small class="shelf"> · {con ? 'last time' : 'on shelf'} {shelf(item.code)}</small>}</b>
+                    <b>{item.name}{shelf(item.code) != null && !crn && <small class="shelf"> · {con ? 'last time' : 'on shelf'} {shelf(item.code)}</small>}</b>
                     <span>RM {rm(price(item))}</span>
                   </div>
                   <div class="lctl">
                     <Stepper value={q} onChange={(v) => updMap('qty', item.code, v)} />
-                    <DateField class={e && e < today ? 'expired' : ''} value={e}
-                      onChange={(v) => updMap('exp', item.code, v)} title={`Expiry · ${item.name}`} />
+                    {crn ? <span /> : <DateField class={e && e < today ? 'expired' : ''} value={e}
+                      onChange={(v) => updMap('exp', item.code, v)} title={`Expiry · ${item.name}`} />}
                     <span class="amt">{q ? rm(round2(q * price(item))) : ''}</span>
                   </div>
                 </div>
@@ -262,7 +296,7 @@ export function NewDoc({ cfg, master }) {
                   </div>
                   <div class="lctl">
                     <Stepper value={o.qty} onChange={(v) => set({ qty: v })} />
-                    <DateField value={o.exp} onChange={(v) => set({ exp: v })} />
+                    {crn ? <span /> : <DateField value={o.exp} onChange={(v) => set({ exp: v })} />}
                     <span class="amt">{o.qty ? rm(round2(o.qty * (o.price || 0))) : ''}</span>
                   </div>
                 </div>
@@ -274,6 +308,22 @@ export function NewDoc({ cfg, master }) {
               </button>
             )}
           </section>
+
+          {con && (
+            <section class="card">
+              <h3>Expired / damaged taken back</h3>
+              <p class="hint">Packs you take off the shelf. Not part of the shelf total above, and the shop is not charged.</p>
+              {products.map((item) => (
+                <div class="line ret" key={item.code}>
+                  <div class="lname"><b>{item.name}</b></div>
+                  <div class="lctl posm">
+                    <Stepper value={(f.ret || {})[item.code] || 0} onChange={(v) => updMap('ret', item.code, v)} />
+                    <span />
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
 
           {con && posm.length > 0 && (
             <section class="card">
@@ -305,7 +355,8 @@ export function NewDoc({ cfg, master }) {
           <div class="spacer" />
           <footer class="savebar">
             <div>
-              <small>{con ? `${t.qty} on the shelf · value` : `${t.qty} unit${t.qty === 1 ? '' : 's'}`}</small>
+              <small>{con ? `${t.qty} on the shelf · value${t.returnQty ? ` · ${t.returnQty} taken back` : ''}`
+                : crn ? 'Credit' : `${t.qty} unit${t.qty === 1 ? '' : 's'}`}</small>
               <b>RM {rm(t.amount)}</b>
             </div>
             <button class="btn primary" disabled={saving} onClick={save}>
@@ -335,18 +386,27 @@ export function buildLines(f, items, price, shelf = () => null) {
           expiry_date: exp, line_type: isPosm(item) ? 'POSM' : 'SHELF' });
       }
     }
+    for (const item of items) {
+      const back = (f.ret || {})[item.code] || 0;
+      if (back > 0 && !isPosm(item)) {
+        lines.push({ item_code: item.code, item_name: item.name, qty: back, unit_price: item.price_consign,
+          expiry_date: '', line_type: 'RETURN_EXPIRED' });
+      }
+    }
     return lines;
   }
+  const type = f.type === 'CRN' ? 'CREDIT' : 'SOLD';
   for (const item of items) {
     if (isPosm(item)) continue;
     const qty = f.qty[item.code] || 0;
     if (qty > 0) {
-      lines.push({ item_code: item.code, item_name: item.name, qty, unit_price: price(item), expiry_date: f.exp[item.code] || '', line_type: 'SOLD' });
+      lines.push({ item_code: item.code, item_name: item.name, qty, unit_price: price(item),
+        expiry_date: type === 'SOLD' ? f.exp[item.code] || '' : '', line_type: type });
     }
   }
   for (const o of f.others) {
     if (o.qty > 0 && o.name.trim()) {
-      lines.push({ item_code: 'OTHER', item_name: o.name.trim(), qty: o.qty, unit_price: round2(o.price || 0), expiry_date: o.exp || '', line_type: 'SOLD' });
+      lines.push({ item_code: 'OTHER', item_name: o.name.trim(), qty: o.qty, unit_price: round2(o.price || 0), expiry_date: o.exp || '', line_type: type });
     }
   }
   return lines;

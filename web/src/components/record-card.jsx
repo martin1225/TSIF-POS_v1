@@ -13,7 +13,7 @@ export function RecordCard({ r, open, onToggle, cfg, settings, onMsg, showCustom
     <section class="card doc record" onClick={onToggle}>
       <div class="row between">
         <b>{r.source === 'app' ? r.doc_no || r.temp_no : 'Google Form'}</b>
-        <span class={`chip ${r.doc_type === 'CS' ? 'ok' : r.doc_type === 'CN' || statement ? 'warn' : visit ? 'info' : ''}`}>
+        <span class={`chip ${r.doc_type === 'CS' ? 'ok' : r.doc_type === 'CRN' ? 'err' : r.doc_type === 'CN' || statement ? 'warn' : visit ? 'info' : ''}`}>
           {r.doc_type === 'FORM' ? 'Form visit' : DOC_LABELS[r.doc_type]}
         </span>
       </div>
@@ -37,6 +37,7 @@ export function RecordCard({ r, open, onToggle, cfg, settings, onMsg, showCustom
             </div>
           ))}
           {!r.lines.length && !visit && !account && <small>No item lines.</small>}
+          {r.reason && <p class="hint">Reason: {r.reason}{r.ref_doc ? ` · original sale ${r.ref_doc}` : ''}</p>}
           {r.remarks && <p class="hint">{visit ? 'Note' : 'Remarks'}: {r.remarks}</p>}
           {visit && r.photo_data && <img class="recphoto" src={r.photo_data} alt="Check-in photo" />}
           {visit && r.photo && <a class="btn small" href={r.photo} target="_blank" rel="noopener">📷 Open photo (Drive)</a>}

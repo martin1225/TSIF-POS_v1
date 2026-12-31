@@ -4,7 +4,7 @@ import { db } from './db.js';
 import { apiPost } from './api.js';
 
 const API_FIELDS = ['uuid', 'doc_type', 'temp_no', 'datetime', 'agent', 'debtor_code', 'debtor_name',
-  'shop_name', 'remarks', 'gps_lat', 'gps_lng', 'printed', 'price_tier', 'lines', 'visit_result', 'photo_data', 'customer'];
+  'shop_name', 'remarks', 'gps_lat', 'gps_lng', 'printed', 'price_tier', 'lines', 'visit_result', 'photo_data', 'customer', 'ref_doc', 'reason'];
 const BATCH = 10;
 
 let running = null;

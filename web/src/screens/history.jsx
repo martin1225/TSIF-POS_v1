@@ -163,6 +163,7 @@ function AllRecords({ cfg, master }) {
             <option value="">All types</option>
             <option value="CS">Cash Sale</option>
             <option value="CON">Consignment Statement</option>
+            <option value="CRN">Credit Note</option>
             <option value="VISIT">Check-in</option>
             <option value="NEW">New account</option>
             <option value="CLQ">Close request</option>

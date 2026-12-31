@@ -5,10 +5,12 @@ import { rememberExpiry } from './master.js';
 
 // CON: what is on the shop's shelf now (replaces the older CN, kept for credit notes later).
 export const DOC_LABELS = { CON: 'Consignment Statement', CS: 'Cash Sale', VISIT: 'Check-in', CN: 'Consignment Note (old)',
-  NEW: 'New account', CLQ: 'Close request', CLS: 'Account closing' };
+  NEW: 'New account', CLQ: 'Close request', CLS: 'Account closing', CRN: 'Credit Note' };
+// Why a credit note is given (CRN documents).
+export const CREDIT_REASONS = ['Expired', 'Damaged', 'Wrong item', 'Overcharged / wrong price', 'Other'];
 // Lines not counted in a document's totals (the server has the same list).
 // Documents with a printed receipt (the others are records only).
-export const PRINTABLE = { CON: 1, CS: 1, CN: 1, CLS: 1 };
+export const PRINTABLE = { CON: 1, CS: 1, CN: 1, CLS: 1, CRN: 1 };
 export const UNCOUNTED = { RETURN_EXPIRED: 1, POSM: 1, POSM_RETURN: 1 };
 // Check-in results (VISIT documents).
 export const VISIT_RESULTS = { sold: '🛒 Sold', closed: '🔒 Shop closed', no_sales: '➖ No sales' };

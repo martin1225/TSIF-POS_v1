@@ -21,6 +21,12 @@ Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/a
      dates, stock value, display material on loan), map / call / WhatsApp, the last visit, buttons
      to start a Statement or Cash Sale, and every document for the shop (tap one for its lines and
      **Reprint**). Route stops have a **👤 Card** button too. Documents need internet; the shelf works offline.
+   - **↩️ Credit Note** (New): money credited back to the shop: paid goods returned (expired,
+     damaged, wrong item) or an overcharge (an "other item" with the amount). Reason required;
+     the original Cash Sale number is optional (suggested from this phone). Numbered CN-yymm-nnnn,
+     printed with signatures. It never changes the shelf count.
+   - **Expired / damaged taken back** (Consignment Statement): packs removed from the shelf,
+     recorded apart; the shelf total stays what was counted and the shop is not charged.
    - **📦 Stock to bring** (Route tab, in a route): the stock on that route's shelves now, per
      item, from each shop's last Consignment Statement, with the part in shops due for a visit,
      plus display material on loan. The route list shows each route's total packs and value.

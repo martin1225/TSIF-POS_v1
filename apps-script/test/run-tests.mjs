@@ -31,7 +31,7 @@ test('rejects missing / wrong key', () => {
 
 test('setup creates all tabs with headers', () => {
   for (const t of ['Customers', 'Items', 'Stock', 'Docs', 'DocLines', 'Counters', 'Routes', 'Agents', 'Settings']) assert.ok(sheets[t], t);
-  assert.equal(sheets.Docs.data[0].at(-1), 'photo');
+  assert.equal(sheets.Docs.data[0].at(-1), 'reason');
 });
 
 test('migrateFromOld: items, customers, opening stock, history, counters', () => {
@@ -240,7 +240,11 @@ test('batch: bad doc fails alone; counter resets when month changes', () => {
   assert.equal(r.results[0].ok, false);
   assert.equal(r.results[1].ok, true);
   sheets.Counters.data.find((x) => x[0] === 'CS')[3] = '2001';
-  assert.equal(post({ key: KEY, action: 'submit', docs: [{ ...cs, uuid: 'u-month' }] }).results[0].doc_no, `CS-${yymm}-0001`);
+  // Restarts at 0001, but skips numbers already in Docs (earlier tests may have used this month's)
+  const used = new Set(obj('Docs').map((x) => x.doc_no));
+  let want = 1;
+  while (used.has(`CS-${yymm}-${String(want).padStart(4, '0')}`)) want++;
+  assert.equal(post({ key: KEY, action: 'submit', docs: [{ ...cs, uuid: 'u-month' }] }).results[0].doc_no, `CS-${yymm}-${String(want).padStart(4, '0')}`);
 });
 
 test('price tier: consign_price tick → debtor.tier; Docs records price_tier', () => {
@@ -352,6 +356,50 @@ test('new account: usable at once (temporary code), id, route; close request →
   assert.ok(!get({ action: 'bootstrap', key: KEY }).debtors.some((x) => x.code === id)); // gone from the app
   // Line types are checked
   assert.equal(post({ key: KEY, action: 'submit', docs: [{ ...con, uuid: 'u-bad', lines: [{ ...cls.lines[0] }] }] }).results[0].ok, false);
+});
+
+test('credit note: CN- number after older notes, reason, no stock change; statement expired lines', () => {
+  const stockOf = (code) => obj('Stock').find((x) => x.customer_id === 'C0001' && x.item_code === code);
+  const before = stockOf('ORI').qty;
+  // An older consignment note this month already took CN-yymm-0001 … and its counter row is gone
+  const cnRow = sheets.Counters.data.findIndex((r) => r[0] === 'CN');
+  if (cnRow > 0) sheets.Counters.data.splice(cnRow, 1);
+  sheets.Docs.data.push(sheets.Docs.data[0].map((h) => ({ uuid: 'old-cn', doc_no: `CN-${yymm}-0001`, doc_type: 'CN', datetime: new Date() }[h] ?? '')));
+  const crn = { uuid: 'u-crn-1', doc_type: 'CRN', datetime: new Date().toISOString(), agent: 'Martin',
+    debtor_code: 'C0001', debtor_name: 'yie', reason: 'Expired', ref_doc: 'cs-2612-0001', price_tier: 'cash',
+    lines: [{ item_code: 'ORI', item_name: 'Ori', qty: 2, unit_price: 5.5 },
+      { item_code: 'OTHER', item_name: 'Overcharge', qty: 1, unit_price: 1.5 }] };
+  const r = post({ key: KEY, action: 'submit', docs: [crn] }).results[0];
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.doc_no, `CN-${yymm}-0002`, 'skips the number already used');
+  const d = obj('Docs').find((x) => x.uuid === 'u-crn-1');
+  assert.equal(d.doc_type, 'CRN');
+  assert.equal(d.total_amount, 12.5);
+  assert.equal(d.reason, 'Expired');
+  assert.equal(d.ref_doc, 'CS-2612-0001');
+  assert.equal(stockOf('ORI').qty, before, 'shelf unchanged');
+  assert.deepEqual(obj('DocLines').filter((x) => x.doc_no === r.doc_no).map((x) => x.line_type), ['CREDIT', 'CREDIT']);
+  const bad = (patch) => post({ key: KEY, action: 'submit', docs: [{ ...crn, uuid: 'u-crn-x' + Math.random(), ...patch }] }).results[0].ok;
+  assert.equal(bad({ reason: '' }), false);
+  assert.equal(bad({ lines: [{ item_code: 'ORI', item_name: 'Ori', qty: 0, unit_price: 5.5 }] }), false);
+  assert.equal(bad({ lines: [{ item_code: 'ORI', item_name: 'Ori', qty: 1, unit_price: 5.5, line_type: 'SOLD' }] }), false);
+  assert.equal(post({ key: KEY, action: 'submit', docs: [{ uuid: 'u-cs-credit', doc_type: 'CS', agent: 'M', debtor_name: 'yie',
+    lines: [{ item_code: 'ORI', qty: 1, unit_price: 1, line_type: 'CREDIT' }] }] }).results[0].ok, false);
+  const rec = get({ action: 'records', key: KEY, type: 'CRN' }).records.find((x) => x.id === 'u-crn-1');
+  assert.equal(rec.reason, 'Expired');
+  assert.equal(rec.ref_doc, 'CS-2612-0001');
+
+  // Statement with expired stock taken back: the counted total stays, the return is recorded
+  const con = { uuid: 'u-con-exp', doc_type: 'CON', datetime: new Date().toISOString(), agent: 'Martin',
+    debtor_code: 'C0001', debtor_name: 'yie',
+    lines: [{ item_code: 'ORI', item_name: 'Ori', qty: 7, unit_price: 4.8, line_type: 'SHELF', expiry_date: '2027-09-01' },
+      { item_code: 'ORI', item_name: 'Ori', qty: 3, unit_price: 4.8, line_type: 'RETURN_EXPIRED' }] };
+  const c = post({ key: KEY, action: 'submit', docs: [con] }).results[0];
+  assert.equal(c.ok, true, c.error);
+  assert.equal(stockOf('ORI').qty, 7);
+  const cd = obj('Docs').find((x) => x.uuid === 'u-con-exp');
+  assert.equal(cd.total_qty, 7);
+  assert.ok(obj('DocLines').some((x) => x.doc_no === c.doc_no && x.line_type === 'RETURN_EXPIRED' && x.qty === 3 && x.amount === 0));
 });
 
 test('records: imported Form visits + app docs with lines, filters', () => {
