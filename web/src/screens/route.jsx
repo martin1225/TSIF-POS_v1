@@ -3,7 +3,8 @@
 // a new document for it.
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { db } from '../db.js';
-import { rankRoutes, agoText, mapUrl } from '../routes.js';
+import { rankRoutes, agoText, mapUrl, routeStock } from '../routes.js';
+import { rm } from '../docs.js';
 import { startDraftFor } from './newdoc.jsx';
 
 const ROUTE_KEY = 'tsi.route';
@@ -59,6 +60,8 @@ export function RoutePlan({ master, name, onOpen, onAll, onVisit, onCard, onChec
               {r.stops.length} shops · <b class={r.due ? 'duetext' : ''}>{r.due} due</b>
               {r.oldest != null && ` · longest wait ${r.oldest} days`}
             </div>
+            {(() => { const st = routeStock(r.stops, master.items); return st.qty > 0 && (
+              <div class="hint">📦 {st.qty} packs on the shelves · RM {rm(st.value)}</div>); })()}
           </section>
         ))}
       </div>
@@ -78,6 +81,7 @@ export function RoutePlan({ master, name, onOpen, onAll, onVisit, onCard, onChec
         <h3 style="margin:6px 0 2px">{route.name}</h3>
         <p class="hint">{visited} of {route.stops.length} visited today · {route.due} due</p>
       </section>
+      <StockToBring stock={routeStock(route.stops, master.items)} />
       {route.stops.map((s, i) => {
         const d = s.debtor;
         const doneNow = doneToday.has(d.code) || s.days === 0;
@@ -104,5 +108,46 @@ export function RoutePlan({ master, name, onOpen, onAll, onVisit, onCard, onChec
         );
       })}
     </div>
+  );
+}
+
+/**
+ * Stock to bring for a route: what is on its shops' shelves now (their last statements),
+ * per item, with the due shops' part. Collapsed to one line until tapped.
+ */
+function StockToBring({ stock }) {
+  const [open, setOpen] = useState(false);
+  if (!stock.qty && !stock.posm.length) return null;
+  return (
+    <section class="card tobring" onClick={() => setOpen(!open)}>
+      <div class="row between nowrap">
+        <b>📦 Stock to bring</b>
+        <span>{stock.qty} packs · RM {rm(stock.value)} <small>{open ? '▲' : '▼'}</small></span>
+      </div>
+      {open && (
+        <div class="tb">
+          <p class="hint">On the shelves of this route's shops now (from their last statements). "Due" = shops due for a visit.</p>
+          <div class="row between tbrow head"><span>Item</span><span><span class="n">All</span><span class="n">Due</span></span></div>
+          {stock.rows.map((r) => (
+            <div class="row between tbrow" key={r.item.code}>
+              <span>{r.item.name} <small class="hint">· {r.shops} shop{r.shops === 1 ? '' : 's'}</small></span>
+              <span><b class="n">{r.all}</b><span class="n">{r.due}</span></span>
+            </div>
+          ))}
+          <div class="row between tbrow total"><span>Total packs</span><span><b class="n">{stock.qty}</b><b class="n">{stock.dueQty}</b></span></div>
+          {stock.posm.length > 0 && (
+            <>
+              <h4>Display material on loan</h4>
+              {stock.posm.map((r) => (
+                <div class="row between tbrow" key={r.item.code}>
+                  <span>{r.item.name} <small class="hint">· {r.shops} shop{r.shops === 1 ? '' : 's'}</small></span>
+                  <span><b class="n">{r.all}</b><span class="n">{r.due}</span></span>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

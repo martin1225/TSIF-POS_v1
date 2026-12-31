@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { daysSince, rankRoutes, agoText } from '../src/routes.js';
+import { daysSince, rankRoutes, agoText, routeStock } from '../src/routes.js';
 
 const today = '2026-12-20';
 const byCode = {
@@ -32,4 +32,24 @@ test('rankRoutes: most due first, closed customers dropped, empty routes hidden'
   // same number due → longer average time since a visit wins
   const tie = rankRoutes([{ name: 'P', stops: ['D'] }, { name: 'Q', stops: ['B'] }], byCode, 5, today);
   assert.deepEqual(tie.map((x) => x.name), ['Q', 'P']);
+});
+
+test('routeStock: shelf totals per item over the route, due shops apart, POSM apart', () => {
+  const items = [
+    { code: 'ORI', name: 'Ori', price_consign: 4.8, kind: 'product' },
+    { code: 'CUR', name: 'Curry', price_consign: 4.8, kind: 'product' },
+    { code: 'JAG', name: 'Jagung', price_consign: 3, kind: 'product' },
+    { code: 'RACK', name: 'Rack', price_consign: 100, kind: 'posm' },
+  ];
+  const stops = [
+    { debtor: { stock: { ORI: 10, CUR: 4, RACK: 1 } }, due: true },
+    { debtor: { stock: { ORI: 6, CUR: 0 } }, due: false },
+    { debtor: {}, due: true },
+  ];
+  const s = routeStock(stops, items);
+  assert.deepEqual(s.rows.map((r) => [r.item.code, r.all, r.due, r.shops]), [['ORI', 16, 10, 2], ['CUR', 4, 4, 1]]);
+  assert.deepEqual(s.posm.map((r) => [r.item.code, r.all]), [['RACK', 1]]);
+  assert.equal(s.qty, 20);
+  assert.equal(s.dueQty, 14);
+  assert.equal(s.value, 96);
 });

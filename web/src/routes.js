@@ -44,3 +44,30 @@ export function agoText(days) {
   if (days === 1) return 'yesterday';
   return `${days} days ago`;
 }
+
+/**
+ * Stock on the shelves of a route's shops (from their last Consignment Statements), per item,
+ * so the rep knows roughly how much to bring. stops: rankRoutes stops; items: master items.
+ * Returns { rows: [{ item, all, due, shops }], qty, dueQty, value } for products,
+ * plus posm rows (display material lent) separately. Items with nothing on any shelf are left out.
+ */
+export function routeStock(stops, items) {
+  const make = (list) => list.map((item) => {
+    let all = 0, due = 0, shops = 0;
+    for (const s of stops) {
+      const q = Number((s.debtor.stock || {})[item.code]) || 0;
+      if (q <= 0) continue;
+      all += q; shops++;
+      if (s.due) due += q;
+    }
+    return { item, all, due, shops };
+  }).filter((r) => r.all > 0);
+  const rows = make(items.filter((i) => i.kind !== 'posm'));
+  const posm = make(items.filter((i) => i.kind === 'posm'));
+  return {
+    rows, posm,
+    qty: rows.reduce((n, r) => n + r.all, 0),
+    dueQty: rows.reduce((n, r) => n + r.due, 0),
+    value: Math.round(rows.reduce((n, r) => n + r.all * (Number(r.item.price_consign) || 0), 0) * 100) / 100,
+  };
+}

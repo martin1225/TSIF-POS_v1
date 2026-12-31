@@ -21,6 +21,9 @@ Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/a
      dates, stock value, display material on loan), map / call / WhatsApp, the last visit, buttons
      to start a Statement or Cash Sale, and every document for the shop (tap one for its lines and
      **Reprint**). Route stops have a **👤 Card** button too. Documents need internet; the shelf works offline.
+   - **📦 Stock to bring** (Route tab, in a route): the stock on that route's shelves now, per
+     item, from each shop's last Consignment Statement, with the part in shops due for a visit,
+     plus display material on loan. The route list shows each route's total packs and value.
    - **✅ Check in** (route stop or customer card): result of the visit (Sold / Shop closed / No
      sales), an optional photo (shrunk to about 100–200 KB on the phone), GPS and a note. Saved like a
      document (works offline, sent automatically) and counts as a visit on the Route tab. After

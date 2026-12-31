@@ -195,7 +195,14 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.getByText('⭐ Recommended').waitFor();
     const first = await page.locator('.card.route').first().innerText();
     assert.match(first, /^KB 2/, 'KB 2: every shop never visited → most due');
+    assert.match(await page.locator('.card.route').filter({ hasText: 'TANAH MERAH-PASIR MAS' }).innerText(), /📦 12 packs on the shelves · RM 57\.60/);
     await page.locator('.card.route').filter({ hasText: 'TANAH MERAH-PASIR MAS' }).click();
+    // Stock to bring: the shelves of this route (CONTOH KEDAI SATU: ORI 6, CUR 6, Rack 1; visited today → not due)
+    await page.locator('.tobring').click();
+    const tb = await page.locator('.tobring').innerText();
+    assert.match(tb, /Kerepek Ubi Masin 150g · 1 shop\s+6\s*0/);
+    assert.match(tb, /Total packs\s+12\s*0/);
+    assert.match(tb, /Rack · 1 shop\s+1\s*0/);
     const stops = page.locator('.card.stop');
     assert.equal(await stops.count(), 10);                              // 11 on the route, 1 Closed
     assert.match(await stops.nth(0).innerText(), /CONTOH KEDAI SATU[\s\S]*✓ Today/); // seq 2 (seq 1 is Closed); sold to it earlier

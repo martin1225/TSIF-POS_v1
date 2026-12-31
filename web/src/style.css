@@ -168,3 +168,11 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; color:
 .banner.warn { background: #fef3c7; } .banner.err { background: #fee2e2; }
 .banner .hint { margin: 4px 0 8px; }
 .account input, .account select, .closereq select { width: 100%; }
+
+/* Route: stock to bring */
+.tobring { cursor: pointer; }
+.tobring .tb { cursor: default; }
+.tbrow { padding: 5px 0; border-bottom: 1px solid var(--line); flex-wrap: nowrap; gap: 8px; font-size: 14px; }
+.tbrow.head { color: var(--muted); font-size: 12px; font-weight: 700; }
+.tbrow .n { display: inline-block; width: 44px; text-align: right; }
+.tbrow.total { border-bottom: 0; }
