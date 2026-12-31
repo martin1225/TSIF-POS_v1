@@ -13,7 +13,8 @@ Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/a
    - Paste the Apps Script URL and the API key → **Download / refresh data**.
    - Choose your name and the printer method → **Save settings**.
 3. **New**:
-   - Choose Consignment Note / Cash Sale.
+   - Choose **Consignment Statement** (count the shelf: enter the total there now, filled in from
+     last time, plus the racks / baskets / strips) or **Cash Sale** (what the shop paid for).
    - Search the customer. Expiry dates are filled in from the last visit.
      Tap a date to change it: tap the year, the month, then the day.
    - The phone's **Back** button goes to the previous screen (form → document type → the tab before);

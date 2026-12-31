@@ -8,18 +8,21 @@ JSON API for the sales PWA. The sheet *is* the database: every tab is owned by t
 | Tab | What it holds | Who edits |
 |---|---|---|
 | `Customers` | One row per customer. `customer_id` (C0001…) is the key. Also: name, shop, outlet name, type, phone, agent, area, `status` (Active / **Closed** = hidden in the app), `consign_price` tick box, payment terms, display, maps links, `notes` (migration "Review:" flags). | **HQ.** To add a customer, add a row with the next free id. |
-| `Items` | `code, name, price_consign, price_cash, active, form_name`. **Edit prices here.** `active` FALSE hides an item. | HQ |
-| `Stock` | Consignment stock on each shop's shelf: `qty` and latest `expiry_date` per customer per item. | **The app** keeps it up to date. HQ can correct a number by hand. |
-| `Docs` | One row per transaction. `doc_type` CS / CN (app) or **FORM** (old Google Form visits, imported). `source` = `app`, `import-app` or `import-form`. | The app (don't edit) |
-| `DocLines` | Item lines: `CONSIGN`, `SOLD`, `RETURN_EXPIRED` (expired pulled back, RM0) or `FORM` (imported). | The app |
-| `Counters` | Running numbers `CN-YYMM-0001`, `CS-YYMM-0001`, restart monthly. | Don't edit while reps are syncing |
+| `Items` | `code, name, price_consign, price_cash, active, form_name, kind`. **Edit prices here.** `active` FALSE hides an item. `kind` = `product`, or `posm` for display material lent to shops (RACK RM100, BASKET RM20, STRIP RM10 are added once; `price_consign` = its value). | HQ |
+| `Stock` | Consignment stock (and POSM) on each shop's shelf: `qty` and `expiry_date` per customer per item. | **The app** keeps it up to date. HQ can correct a number by hand. |
+| `Docs` | One row per transaction. `doc_type` **CON** (Consignment Statement) / CS (app), CN (older Consignment Notes) or **FORM** (old Google Form visits, imported). `source` = `app`, `import-app` or `import-form`. | The app (don't edit) |
+| `DocLines` | Item lines: `SHELF` / `POSM` (statement: total now at the shop), `SOLD`, older `CONSIGN` / `RETURN_EXPIRED`, or `FORM` (imported). | The app |
+| `Counters` | Running numbers `CON-YYMM-0001`, `CS-YYMM-0001`, restart monthly (the CON row is added on first use; the CN row is kept for credit notes later). | Don't edit while reps are syncing |
 | `Routes` | Visit routes: `route, seq, customer_id, customer_name, active`. Loaded from the area tabs of LISTING OUTLET & QTY (KUBANG KERIAN, KB 2, …: tab = route, NO. = seq) by `importRoutes`. Change the order with `seq`, untick `active` to drop a stop, add rows for new shops. | HQ |
 | `Agents` | `name, initial, active`. The initial is used for offline temporary numbers. | HQ |
 | `Settings` | Receipt header and footer. `visit_every_days` (default 14): a shop not visited for this long is "due" on the Route tab. | HQ |
 
-**How stock moves.** A Consignment Note **adds** the packs left. A Cash Sale **takes away** the packs
-sold. Expired stock returned **takes away** too. The expiry date entered on a visit becomes the
-shelf's latest expiry, and the app pre-fills it next time. Items typed under "Other items" are not tracked.
+**How stock moves.** At each visit the rep counts the shelf and issues a **Consignment Statement
+(CON)** with the **total now on the shelf** per item (after topping up) and the POSM there. The
+`Stock` row is **set** to that total, and to its expiry date (blank when the total is 0). A **Cash
+Sale** (what the shop paid for) does **not** change `Stock`: the next statement's count covers it.
+The app pre-fills the statement with the last totals and dates. Items typed under "Other items" are
+not tracked. (Older Consignment Notes added to the shelf; any still queued on a phone still do.)
 
 **Price tier.** Tick `consign_price` for shops that pay the consignment price on Cash Sales. The
 rep can still switch per bill. Consignment Notes always use the consignment price.
@@ -112,7 +115,7 @@ A doc looks like this:
   "lines": [ { "item_code": "ORI", "item_name": "Original", "qty": 3, "unit_price": 4.5,
                "expiry_date": "2027-04-12", "line_type": "SOLD" } ] }
 ```
-- `line_type`: CS → `SOLD`. CN → `CONSIGN` or `RETURN_EXPIRED`.
+- `line_type`: CS → `SOLD`. CON → `SHELF` (products) or `POSM`; a line of 0 empties that item. Older CN → `CONSIGN` or `RETURN_EXPIRED`.
 - `item_code: "OTHER"` = an item typed on the spot (not stock-tracked).
 - `debtor_code` should be the `customer_id`; a customer name is matched to its id.
 - The server recalculates the amounts.

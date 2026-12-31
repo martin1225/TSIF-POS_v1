@@ -74,7 +74,7 @@ function PhoneDocs({ cfg, master }) {
           <button class={`btn small ${days === 60 ? 'primary' : ''}`} onClick={() => setDays(60)}>All (60 days)</button>
           <button class="btn small" disabled={busy} onClick={sendNow}>{busy ? 'Sending…' : `⟳ Send (${pending})`}</button>
         </div>
-        <p class="hint">{docs.length} documents · Cash RM {rm(sum('CS'))} · Consignment RM {rm(sum('CN'))}</p>
+        <p class="hint">{docs.length} documents · Cash RM {rm(sum('CS'))} · {docs.filter((d) => d.doc_type !== 'CS').length} consignment</p>
         {msg && <p class="err">{msg}</p>}
       </section>
 
@@ -141,7 +141,6 @@ function AllRecords({ cfg, master }) {
 
   const recs = res ? res.records : [];
   const sum = (t) => recs.filter((r) => r.doc_type === t).reduce((s, r) => s + (r.total_amount || 0), 0);
-  const units = recs.reduce((s, r) => s + (r.total_qty || 0), 0);
 
   return (
     <div>
@@ -163,7 +162,8 @@ function AllRecords({ cfg, master }) {
           <select aria-label="Type" value={type} onChange={(e) => setType(e.currentTarget.value)}>
             <option value="">All types</option>
             <option value="CS">Cash Sale</option>
-            <option value="CN">Consignment Note</option>
+            <option value="CON">Consignment Statement</option>
+            <option value="CN">Consignment Note (old)</option>
             <option value="FORM">Google Form visit</option>
           </select>
         </div>
@@ -172,7 +172,7 @@ function AllRecords({ cfg, master }) {
         <button class="btn primary" style="margin-top:8px;width:100%" disabled={busy} onClick={() => load()}>{busy ? 'Loading…' : '🔍 Show records'}</button>
         {res && (
           <p class="hint" data-testid="records-summary">
-            {recs.length} records · Cash RM {rm(sum('CS'))} · Consignment RM {rm(sum('CN'))} · {units} units
+            {recs.length} records · Cash RM {rm(sum('CS'))} · {recs.filter((r) => r.doc_type === 'CON' || r.doc_type === 'CN').length} consignment
             {res.truncated && ' · showing the newest 500 only, narrow the dates'}
           </p>
         )}
@@ -185,7 +185,7 @@ function AllRecords({ cfg, master }) {
           <section class="card doc record" key={r.id} onClick={() => setOpen(isOpen ? null : r.id)}>
             <div class="row between">
               <b>{r.source === 'app' ? r.doc_no : 'Google Form'}</b>
-              <span class={`chip ${r.doc_type === 'CS' ? 'ok' : r.doc_type === 'CN' ? 'warn' : ''}`}>
+              <span class={`chip ${r.doc_type === 'CS' ? 'ok' : r.doc_type === 'CN' || r.doc_type === 'CON' ? 'warn' : ''}`}>
                 {r.doc_type === 'FORM' ? 'Form visit' : DOC_LABELS[r.doc_type]}
               </span>
             </div>

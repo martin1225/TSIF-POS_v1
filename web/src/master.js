@@ -32,7 +32,6 @@ export async function loadMaster() {
 }
 
 // How each line type moves the shop's shelf stock (same rule as the server).
-const STOCK_SIGN = { CONSIGN: 1, SOLD: -1, RETURN_EXPIRED: -1 };
 
 /**
  * After saving a document, update this phone's copy of the shop's expiry dates
@@ -45,8 +44,11 @@ export async function rememberExpiry(debtorId, lines) {
   const stock = d.stock ? { ...d.stock } : null; // null: older server, no stock tracking
   for (const l of lines) {
     if (l.item_code === 'OTHER') continue;
-    if (l.line_type !== 'RETURN_EXPIRED' && l.expiry_date) exp[l.item_code] = l.expiry_date;
-    if (stock) stock[l.item_code] = (stock[l.item_code] || 0) + (STOCK_SIGN[l.line_type] || 0) * l.qty;
+    // Same rules as the server: a statement sets the shelf; a cash sale changes nothing.
+    if (l.line_type !== 'SHELF' && l.line_type !== 'POSM') continue;
+    if (stock) stock[l.item_code] = l.qty;
+    if (!l.qty) delete exp[l.item_code];
+    else if (l.expiry_date) exp[l.item_code] = l.expiry_date;
   }
   const d0 = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
   await db.debtors.update(debtorId, { exp, last_visit: d0, ...(stock ? { stock } : {}) });

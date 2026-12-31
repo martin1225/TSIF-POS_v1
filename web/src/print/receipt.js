@@ -5,7 +5,7 @@
 
 export const WIDTH = 32;
 const SEP = '-'.repeat(WIDTH);
-const TITLES = { CN: 'CONSIGNMENT NOTE', CS: 'CASH SALE' };
+const TITLES = { CON: 'CONSIGNMENT STATEMENT', CN: 'CONSIGNMENT NOTE', CS: 'CASH SALE' };
 
 const p2 = (n) => String(n).padStart(2, '0');
 const money = (n) => (Number(n) || 0).toFixed(2);
@@ -83,8 +83,11 @@ export function receiptLines(doc, s = {}, copyLabel = '') {
   add(SEP);
 
   // Lines (qty 0 lines only carry a shelf expiry date for the sheet; not printed)
-  const main = doc.lines.filter((l) => l.line_type !== 'RETURN_EXPIRED' && l.qty > 0);
+  const main = doc.lines.filter((l) => l.line_type !== 'RETURN_EXPIRED' && l.line_type !== 'POSM' && l.qty > 0);
   const ret = doc.lines.filter((l) => l.line_type === 'RETURN_EXPIRED' && l.qty > 0);
+  const posm = doc.lines.filter((l) => l.line_type === 'POSM' && l.qty > 0);
+  const statement = doc.doc_type === 'CON';
+  if (statement) add('STOCK ON YOUR SHELF NOW', { b: true });
   if (doc.doc_type === 'CN') add('STOCK CONSIGNED', { b: true });
   // Detail line: " Exp 18/06/27" (13) + qty x price (9) + amount (9) = 31 columns.
   add(lr('Item', 'Qty x RM' + 'Amount'.padStart(10)));
@@ -98,7 +101,18 @@ export function receiptLines(doc, s = {}, copyLabel = '') {
   const qty = main.reduce((n, l) => n + l.qty, 0);
   const total = r2(main.reduce((n, l) => n + r2(l.qty * l.unit_price), 0));
   add(lr('Total qty:', String(qty)));
-  add(lr('TOTAL RM:', money(total)), { b: true, big: true });
+  add(lr(statement ? 'STOCK VALUE RM:' : 'TOTAL RM:', money(total)), { b: true, big: true });
+
+  if (posm.length) {
+    add(SEP);
+    add('DISPLAY MATERIAL (ON LOAN)', { b: true });
+    for (const l of posm) {
+      addWrapped(l.item_name);
+      add(lr('', `${l.qty} x ${money(l.unit_price)}`.padStart(9) + money(r2(l.qty * l.unit_price)).padStart(9)));
+    }
+    add(lr('Value RM:', money(r2(posm.reduce((n, l) => n + r2(l.qty * l.unit_price), 0)))));
+    addWrapped('To be returned when the account closes.');
+  }
 
   if (ret.length) {
     add(SEP);

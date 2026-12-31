@@ -131,17 +131,17 @@ const cs = {
   ],
 };
 
-test('cash sale: Docs + DocLines, stock goes down, expiry updated', () => {
+test('cash sale: Docs + DocLines; shelf stock and expiry NOT changed', () => {
   const r = post({ key: KEY, action: 'submit', docs: [cs] });
   assert.deepEqual(r.results[0], { uuid: 'u-cs-1', ok: true, doc_no: `CS-${yymm}-0001`, duplicate: false });
   const d = obj('Docs').at(-1);
   assert.equal(d.source, 'app');
   assert.equal(d.total_amount, 18.5);
   assert.equal(d.debtor_code, 'C0001');
-  assert.equal(stockOf('C0001', 'ORI').qty, 2);
-  assert.equal(stockOf('C0001', 'ORI').expiry_date.getFullYear(), 2027);
-  assert.equal(stockOf('C0001', 'ORI').last_doc_no, `CS-${yymm}-0001`);
-  assert.equal(stockOf('C0001', 'CUR').qty, 5);       // zero line: dropped
+  assert.equal(stockOf('C0001', 'ORI').qty, 5);                      // the next statement's count covers it
+  assert.equal(stockOf('C0001', 'ORI').expiry_date.getFullYear(), 2026); // still the shelf's date
+  assert.equal(stockOf('C0001', 'ORI').last_doc_no, 'OPENING');
+  assert.equal(obj('DocLines').filter((l) => l.doc_no === `CS-${yymm}-0001`).length, 2); // zero line dropped
   assert.equal(stockOf('C0001', 'OTHER'), undefined); // typed-in items not tracked
   const b = get({ action: 'bootstrap', key: KEY });
   assert.equal(b.debtors.find((d) => d.code === 'C0001').last_visit.length, 10); // visited today
@@ -150,10 +150,10 @@ test('cash sale: Docs + DocLines, stock goes down, expiry updated', () => {
 test('duplicate uuid is ignored and stock is not touched twice', () => {
   const r = post({ key: KEY, action: 'submit', docs: [cs] });
   assert.equal(r.results[0].duplicate, true);
-  assert.equal(stockOf('C0001', 'ORI').qty, 2);
+  assert.equal(obj('Docs').filter((d) => d.uuid === 'u-cs-1').length, 1);
 });
 
-test('consignment note adds stock, expired return takes it away', () => {
+test('older consignment note (CN from a phone not yet updated) still adds stock, expired return takes it away', () => {
   const cn = {
     uuid: 'u-cn-1', doc_type: 'CN', datetime: new Date().toISOString(), agent: 'Zurina',
     debtor_code: 'C0001', debtor_name: 'YIE ENTERPRISE',
@@ -176,7 +176,56 @@ test('doc from a phone with old data (name as code) is matched to the customer i
   post({ key: KEY, action: 'submit', docs: [{ ...cs, uuid: 'u-old', debtor_code: 'RADZIAL HAYATY BINTI MOHD. NOOR GERAI NO.2',
     debtor_name: 'RADZIAL HAYATY BINTI MOHD. NOOR GERAI NO.2', lines: [{ item_code: 'SSB', item_name: 'x', qty: 4, unit_price: 6.6, line_type: 'SOLD' }] }] });
   assert.equal(obj('Docs').at(-1).debtor_code, 'C0002');
-  assert.equal(stockOf('C0002', 'SSB').qty, 6);
+  assert.equal(stockOf('C0002', 'SSB').qty, 10); // cash sale: shelf unchanged
+});
+
+test('consignment statement (CON): sets the shelf to the counted totals, POSM too', () => {
+  const con = {
+    uuid: 'u-con-1', doc_type: 'CON', datetime: new Date().toISOString(), agent: 'Zurina',
+    debtor_code: 'C0001', debtor_name: 'YIE ENTERPRISE', shop_name: 'KAKTI PASAR LAMA',
+    lines: [
+      { item_code: 'ORI', item_name: 'Original', qty: 12, unit_price: 4.8, expiry_date: '2027-08-01', line_type: 'SHELF' },
+      { item_code: 'CUR', item_name: 'Curry', qty: 0, unit_price: 4.8, expiry_date: '', line_type: 'SHELF' },   // all gone
+      { item_code: 'KBO', item_name: 'KBO', qty: 40, unit_price: 4.8, expiry_date: '', line_type: 'SHELF' },    // same, no date given
+      { item_code: 'RACK', item_name: 'Rack', qty: 1, unit_price: 100, expiry_date: '', line_type: 'POSM' },
+      { item_code: 'STRIP', item_name: 'Hanging strip', qty: 0, unit_price: 10, expiry_date: '', line_type: 'POSM' },
+    ],
+  };
+  const r = post({ key: KEY, action: 'submit', docs: [con] });
+  assert.equal(r.results[0].doc_no, `CON-${yymm}-0001`);   // counter row made on first use
+  assert.equal(stockOf('C0001', 'ORI').qty, 12);           // replaced, not added (was 5)
+  assert.equal(stockOf('C0001', 'ORI').expiry_date.getMonth(), 7);
+  assert.equal(stockOf('C0001', 'CUR').qty, 0);
+  assert.equal(stockOf('C0001', 'CUR').expiry_date, '');   // empty shelf: no expiry
+  assert.equal(stockOf('C0001', 'KBO').qty, 40);
+  assert.equal(stockOf('C0001', 'RACK').qty, 1);
+  assert.equal(stockOf('C0001', 'STRIP').qty, 0);
+  const d = obj('Docs').at(-1);
+  assert.equal(d.doc_type, 'CON');
+  assert.equal(d.total_qty, 52);                            // products only, not POSM
+  assert.equal(d.total_amount, 249.6);                      // shelf value: 52 × 4.80
+  assert.equal(d.price_tier, 'consign');
+  assert.equal(obj('DocLines').filter((l) => l.doc_no === `CON-${yymm}-0001`).length, 5); // zero lines kept
+  assert.equal(post({ key: KEY, action: 'submit', docs: [{ ...con, uuid: 'u-con-bad', lines: [{ ...con.lines[0], line_type: 'CONSIGN' }] }] }).results[0].ok, false);
+  const b = get({ action: 'bootstrap', key: KEY });
+  assert.equal(b.debtors.find((x) => x.code === 'C0001').stock.RACK, 1);
+});
+
+test('Items: POSM rows and kind are added once to an Items tab from before POSM', () => {
+  const items = sheets.Items.data;
+  assert.equal(items[0][6], 'kind');
+  const kind = Object.fromEntries(obj('Items').map((i) => [i.code, i.kind]));
+  assert.equal(kind.ORI, 'product');
+  assert.deepEqual([kind.RACK, kind.BASKET, kind.STRIP], ['posm', 'posm', 'posm']);
+  assert.equal(obj('Items').find((i) => i.code === 'RACK').price_consign, 100);
+  // An older Items tab (no kind column): marked as products, POSM added, only once.
+  for (const r of items) r.length = 6;
+  sheets.Items.data = items.filter((r) => !['RACK', 'BASKET', 'STRIP'].includes(r[0]));
+  const b = get({ action: 'bootstrap', key: KEY });
+  assert.equal(b.items.filter((i) => i.kind === 'posm').length, 3);
+  assert.equal(b.items.find((i) => i.code === 'ORI').kind, 'product');
+  sheets.Items.data = sheets.Items.data.filter((r) => r[0] !== 'BASKET'); // HQ deletes one
+  assert.equal(get({ action: 'bootstrap', key: KEY }).items.filter((i) => i.kind === 'posm').length, 2);
 });
 
 test('unknown customer: document saved, stock not tracked', () => {
@@ -243,8 +292,8 @@ test('repairExpiry: shelf expiry = date on the latest document (not the Customer
   const st = sheets.Stock.data.find((r) => r[0] === 'C0001' && r[2] === 'ORI');
   st[5] = new Date(2020, 0, 1);
   const qtyBefore = st[4];
-  assert.match(ctx.repairExpiry(), /1 changed, 1 added/);   // ORI back to the cash sale's date; JAG only on F-OLD
-  assert.equal(stockOf('C0001', 'ORI').expiry_date.getFullYear(), 2027);   // today's cash sale, not 2030
+  assert.match(ctx.repairExpiry(), /1 changed, 1 added/);   // ORI back to the latest statement's date; JAG only on F-OLD
+  assert.equal(stockOf('C0001', 'ORI').expiry_date.getFullYear(), 2027);   // today's statement, not 2030
   assert.equal(stockOf('C0001', 'ORI').qty, qtyBefore);                    // quantities untouched
   assert.match(ctx.repairExpiry(), /0 changed, 0 added/);
 });

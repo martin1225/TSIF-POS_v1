@@ -29,7 +29,8 @@ export function Setup({ cfg, setCfg, master, setMaster, onDone }) {
       const next = { ...c, ...conn, initial: agent?.initial || c.agent?.[0] || cfg.initial || 'X' };
       saveConfig(next);
       setCfg(next);
-      setMsg(`✅ ${m.debtors.length} customers, ${m.items.length} items downloaded from ${m.server}. Settings saved.`);
+      const nPosm = m.items.filter((i) => i.kind === 'posm').length;
+      setMsg(`✅ ${m.debtors.length} customers, ${m.items.length - nPosm} items${nPosm ? ` (+ ${nPosm} POSM)` : ''} downloaded from ${m.server}. Settings saved.`);
     } catch (e) {
       setMsg('❌ ' + e.message);
     } finally {

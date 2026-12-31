@@ -47,7 +47,7 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.getByPlaceholder('https://script.google.com').fill('http://localhost:8787/exec');
     await page.locator('input').nth(1).fill('dev-key');
     await page.getByText('Download / refresh data').click();
-    await page.getByText(/customers, 13 items downloaded from TSI Sales DB v2/).waitFor();
+    await page.getByText(/customers, 13 items \(\+ 3 POSM\) downloaded from TSI Sales DB v2/).waitFor();
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tsi.config') || '{}'));
     assert.equal(saved.url, 'http://localhost:8787/exec', 'download saves the URL without pressing Save');
     assert.equal(saved.key, 'dev-key');
@@ -102,27 +102,37 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await clearPrinted();
     await page.screenshot({ path: `${shots}/3-saved.png` });
 
-    // --- Offline consignment note with expired pull-back
+    // --- Offline Consignment Statement: totals on the shelf, filled in from last time
     await ctx.setOffline(true);
     await page.getByText('New document').click();
-    await page.getByText('Consignment Note').click();
-    await page.getByPlaceholder(/Search customer/).fill('maju aman');
+    await page.getByText('Consignment Statement').click();
+    await page.getByPlaceholder(/Search customer/).fill('contoh satu');
     await page.locator('.matches li').first().click();
-    await page.locator('.line').nth(1).getByLabel('More').click();
+    const qtyInput = (n) => page.locator('.line').nth(n).locator('.stepper input');
+    assert.equal(await qtyInput(0).inputValue(), '10', 'ORI total from last time');   // the cash sale did not change the shelf
+    assert.equal(await qtyInput(1).inputValue(), '5', 'CUR total from last time');
+    assert.match(await page.locator('.line').nth(0).innerText(), /last time 10/);
+    assert.equal(await page.locator('text=Other items').count(), 0, 'no typed-in items on a statement');
+    for (let k = 0; k < 4; k++) await page.locator('.line').nth(0).getByLabel('Less').click(); // ORI now 6 on the shelf
+    await page.locator('.line').nth(1).getByLabel('More').click();                              // CUR now 6
     await page.locator('.line').nth(1).locator('.datefield').click();
     const thisYear = new Date().getFullYear();
     await page.locator('.dp-row').getByRole('button', { name: String(thisYear + 1) }).click();
     await page.locator('.dp-months').getByRole('button', { name: 'May' }).click();
     await page.locator('.dp-days').getByRole('button', { name: '5', exact: true }).click();
     assert.equal(await page.locator('.line').nth(1).locator('.datefield').innerText(), `05/05/${thisYear + 1}`);
-    await page.getByText('+ Expired stock returned').click();
-    await page.locator('.card').filter({ hasText: 'Expired stock returned' }).locator('.line').nth(1).getByLabel('More').click();
+    const posm = page.locator('.card').filter({ hasText: 'Display material (POSM)' });
+    await posm.locator('.line').filter({ hasText: 'Rack' }).getByLabel('More').click();       // 1 rack at the shop
+    assert.match(await page.locator('.savebar').innerText(), /12 on the shelf[\s\S]*RM 57\.60/); // 12 × 4.80, POSM not included
+    await page.screenshot({ path: `${shots}/4-statement.png`, fullPage: true });
     await page.getByText('Save & Print').click();
     await page.getByText(/Not sent yet/).waitFor();
     const temp = await page.locator('.docno').innerText();
     await page.waitForFunction(() => window.__printed.slice(-4).join() === '29,86,66,0'); // ends with cut
     const r2 = await printed();
-    assert.ok(r2.includes('CONSIGNMENT NOTE') && r2.includes(temp) && r2.includes('(Temporary no.)') && r2.includes('EXPIRED STOCK RETURNED'));
+    for (const t of ['CONSIGNMENT STATEMENT', temp, '(Temporary no.)', 'STOCK ON YOUR SHELF NOW', 'STOCK VALUE RM:', 'DISPLAY MATERIAL (ON LOAN)', 'Rack']) {
+      assert.ok(r2.includes(t), t);
+    }
     assert.match(temp, /^M-\d{12}(-\d+)?$/, 'temporary number');
     await page.getByText('1 not sent').waitFor();
     await page.screenshot({ path: `${shots}/4-offline.png` });
@@ -141,7 +151,7 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     // --- Back online → auto sync replaces the number
     await ctx.setOffline(false);
     await page.getByRole('button', { name: /History/ }).click();
-    await page.getByText(`CN-${yymm}-0001`).waitFor({ timeout: 15000 });
+    await page.getByText(`CON-${yymm}-0001`).waitFor({ timeout: 15000 });
     await page.getByText(`temp: ${temp}`).waitFor();
     assert.equal(await page.locator('.badge').count(), 0);
     await page.screenshot({ path: `${shots}/5-history.png` });
@@ -152,13 +162,18 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     assert.equal(docs.length, 2);
     assert.equal(docs[0][9], 25.1);
     assert.equal(docs[0][16], 'cash');     // price tier chosen on the bill
-    assert.equal(docs[1][16], 'consign');  // consignment note
+    assert.equal(docs[1][16], 'consign');  // consignment statement
+    assert.equal(docs[1][2], 'CON');
+    assert.equal(docs[1][8], 12);          // total on the shelf
     assert.equal(docs[0][11], 6.1254);
     assert.equal(docs[0][5], 'C0900');               // customer id
     const stock = (id, code) => dump.Stock.find((r) => r[0] === id && r[2] === code);
-    assert.equal(stock('C0900', 'ORI')[4], 7);       // 10 on the shelf − 3 sold
-    assert.equal(stock('C0900', 'SSB')[4], -1);      // sold without opening stock: shows up as −1 for HQ to check
-    assert.ok(dump.DocLines.some((l) => l[7] === 'RETURN_EXPIRED'));
+    assert.equal(stock('C0900', 'ORI')[4], 6);       // the statement's count (the cash sale didn't touch it)
+    assert.equal(stock('C0900', 'CUR')[4], 6);
+    assert.equal(stock('C0900', 'RACK')[4], 1);
+    assert.equal(stock('C0900', 'SSB')[4], 0);       // opening 0; the cash sale of 1 did not take it below 0
+    assert.equal(stock('C0900', 'SSB')[7], 'OPENING');
+    assert.ok(dump.DocLines.some((l) => l[7] === 'POSM' && l[1] === 'RACK' && l[3] === 1));
 
     // --- History → All records: both app docs + yesterday's Google Form visit
     await page.getByRole('button', { name: /All records/ }).click();
@@ -190,7 +205,7 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     const stopName = (await stops.nth(1).locator('b').first().innerText()).trim();
     await stops.nth(1).getByText('➕ Visit').click();
     await page.locator('.picked').getByText(stopName, { exact: true }).waitFor().catch(async (e) => { await page.screenshot({ path: `${shots}/fail-visit.png` }); console.log((await page.locator('main').innerText()).slice(0, 400)); throw e; }); // New screen, customer already picked
-    await page.getByText('Consignment Note').click();
+    await page.getByText('Consignment Statement').click();
     await page.locator('.form .picked').getByText(stopName, { exact: true }).waitFor();   // still picked in the form
     // --- Android Back: previous screen, not out of the app
     await page.goBack();                                   // form → type choice (customer kept)

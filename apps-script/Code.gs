@@ -6,14 +6,17 @@
  *
  * Tabs (all owned by this script; created by setup()):
  *   Customers  one row per customer, key = customer_id (C0001…). HQ edits here.
- *   Items      products and prices. HQ edits here.
- *   Stock      consignment stock on each shop's shelf: qty + latest expiry per
- *              customer per item. Opening balance from the migration, then kept
- *              up to date by every document (CN adds, CS and expired returns deduct).
- *   Docs       one row per transaction. doc_type CS / CN (made in the app) or
+ *   Items      products and prices, and POSM (kind = posm: racks, baskets, strips;
+ *              price_consign = value). HQ edits here.
+ *   Stock      consignment stock (and POSM) on each shop's shelf: qty + expiry per
+ *              customer per item. Opening balance from the migration, then SET by each
+ *              Consignment Statement (CON) to the total the rep counted. Cash sales
+ *              don't change it. (Older CN notes added to it.)
+ *   Docs       one row per transaction. doc_type CON / CS (made in the app), CN (older
+ *              consignment notes; CN is kept for credit notes later) or
  *              FORM (older Google Form visits, imported). source = app / import-app / import-form.
  *   DocLines   item lines of every transaction.
- *   Counters   running numbers CN-YYMM-0001 / CS-YYMM-0001 (restart monthly).
+ *   Counters   running numbers CON-YYMM-0001 / CS-YYMM-0001 (restart monthly).
  *   Routes     visit routes: route name, visit order (seq), customer_id. From the area
  *              tabs of LISTING OUTLET & QTY (importRoutes); HQ edits here afterwards.
  *   Agents     reps; the initial is used for offline temporary numbers.
@@ -57,7 +60,8 @@ var HEAD = {
     'area', 'status', 'consign_price', 'payment_terms', 'display', 'maps_link', 'maps_link_2',
     'registered_on', 'notes'],
   // form_name = product name in the old Google Form ("Cash: <form_name>"); used by the migration.
-  ITEMS: ['code', 'name', 'price_consign', 'price_cash', 'active', 'form_name'],
+  // kind: product (sold) or posm (display material lent to the shop; price_consign = its value).
+  ITEMS: ['code', 'name', 'price_consign', 'price_cash', 'active', 'form_name', 'kind'],
   STOCK: ['customer_id', 'customer_name', 'item_code', 'item_name', 'qty', 'expiry_date',
     'updated_at', 'last_doc_no'],
   DOCS: ['uuid', 'doc_no', 'doc_type', 'datetime', 'agent', 'debtor_code', 'debtor_name',
@@ -74,13 +78,19 @@ var HEAD = {
 // Seed data, written only when a tab is first created (the migration replaces it).
 var SEED = {
   ITEMS: [
-    ['ORI', 'Kerepek Ubi Masin 150g', 4.80, 4.50, true, 'Original'],
-    ['CUR', 'Kerepek Ubi Kari Ayam 150g', 4.80, 4.50, true, 'Curry'],
-    ['SSB', 'Kerepek Ubi Sambal 300g', 7.00, 6.60, true, 'Sira Sambal'],
-    ['SKR', 'Kerepek Ubi Sambal Kering 150g', 4.80, 4.50, true, 'Sambal Kering'],
-    ['JAG', 'Kerepek Ubi Jagung 150g', 4.80, 4.50, true, 'Jagung']
+    ['ORI', 'Kerepek Ubi Masin 150g', 4.80, 4.50, true, 'Original', 'product'],
+    ['CUR', 'Kerepek Ubi Kari Ayam 150g', 4.80, 4.50, true, 'Curry', 'product'],
+    ['SSB', 'Kerepek Ubi Sambal 300g', 7.00, 6.60, true, 'Sira Sambal', 'product'],
+    ['SKR', 'Kerepek Ubi Sambal Kering 150g', 4.80, 4.50, true, 'Sambal Kering', 'product'],
+    ['JAG', 'Kerepek Ubi Jagung 150g', 4.80, 4.50, true, 'Jagung', 'product']
   ],
-  COUNTERS: [['CN', 'CN', 1, ''], ['CS', 'CS', 1, '']],
+  // Added once to Items (when its "kind" column is new). Values from HQ.
+  POSM: [
+    ['RACK', 'Rack', 100, 100, true, '', 'posm'],
+    ['BASKET', 'Table-top display basket', 20, 20, true, '', 'posm'],
+    ['STRIP', 'Hanging strip', 10, 10, true, '', 'posm']
+  ],
+  COUNTERS: [['CON', 'CON', 1, ''], ['CS', 'CS', 1, '']],
   AGENTS: [['Martin', 'M', true], ['Zurina', 'Z', true], ['Aliff', 'A', true]],
   SETTINGS: [
     ['company_name', 'TSI Food Industries Sdn Bhd'],
@@ -93,9 +103,10 @@ var SEED = {
   ]
 };
 
-var LINE_TYPES = { CONSIGN: 1, SOLD: 1, RETURN_EXPIRED: 1 };
-// How each line type moves the shop's consignment stock.
-var STOCK_SIGN = { CONSIGN: 1, SOLD: -1, RETURN_EXPIRED: -1 };
+// SHELF / POSM: the total now on the shop's shelf (Consignment Statement).
+// CONSIGN / RETURN_EXPIRED: older consignment notes (added / took away). SOLD: cash sale.
+var LINE_TYPES = { SHELF: 1, POSM: 1, CONSIGN: 1, SOLD: 1, RETURN_EXPIRED: 1 };
+var DOC_TYPES = { CON: 1, CS: 1, CN: 1 };
 
 var RECORDS_LIMIT = 500; // max records returned by action=records
 
@@ -130,7 +141,8 @@ function rotateApiKey() {
 
 function ensureTabs_() {
   ensureSheet_(TAB.CUSTOMERS, HEAD.CUSTOMERS, []);
-  ensureSheet_(TAB.ITEMS, HEAD.ITEMS, SEED.ITEMS);
+  ensureSheet_(TAB.ITEMS, HEAD.ITEMS, SEED.ITEMS.concat(SEED.POSM));
+  ensurePosm_();
   ensureSheet_(TAB.STOCK, HEAD.STOCK, []);
   ensureSheet_(TAB.DOCS, HEAD.DOCS, []);
   ensureSheet_(TAB.LINES, HEAD.LINES, []);
@@ -138,6 +150,24 @@ function ensureTabs_() {
   ensureSheet_(TAB.ROUTES, HEAD.ROUTES, []);
   ensureSheet_(TAB.AGENTS, HEAD.AGENTS, SEED.AGENTS);
   ensureSheet_(TAB.SETTINGS, HEAD.SETTINGS, SEED.SETTINGS);
+}
+
+/**
+ * Items from before POSM existed have an empty "kind" column: mark them as products
+ * and add the POSM rows once. Later edits by HQ (even deleting a POSM row) are kept.
+ */
+function ensurePosm_() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.ITEMS);
+  var n = sh.getLastRow() - 1, col = HEAD.ITEMS.indexOf('kind') + 1;
+  if (n < 1) return;
+  var kinds = sh.getRange(2, col, n, 1).getValues();
+  var codes = sh.getRange(2, 1, n, 1).getValues();
+  if (kinds.some(function (k) { return String(k[0]).trim() !== ''; })) return;
+  sh.getRange(2, col, n, 1).setValues(codes.map(function (c) { return [c[0] === '' ? '' : 'product']; }));
+  var have = {};
+  codes.forEach(function (c) { have[String(c[0])] = true; });
+  var add = SEED.POSM.filter(function (r) { return !have[r[0]]; });
+  if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, HEAD.ITEMS.length).setValues(add);
 }
 
 /** Creates a tab with a header row (+ seed rows) only if it does not exist. */
@@ -213,7 +243,8 @@ function bootstrap_() {
     .filter(function (r) { return r.code && isTrue_(r.active); })
     .map(function (r) {
       return { code: String(r.code), name: String(r.name),
-        price_consign: num_(r.price_consign), price_cash: num_(r.price_cash) };
+        price_consign: num_(r.price_consign), price_cash: num_(r.price_cash),
+        kind: String(r.kind || '').trim().toLowerCase() === 'posm' ? 'posm' : 'product' };
     });
 
   // Shelf stock per customer: { C0001: { stock: {ORI: 5}, exp: {ORI: '2027-01-31'} } }
@@ -328,7 +359,7 @@ function submitDocs_(docs) {
 /** Checks and normalises one incoming document. Amounts are recalculated here. */
 function validateDoc_(doc) {
   if (!doc || !doc.uuid) throw new Error('Missing uuid');
-  if (doc.doc_type !== 'CN' && doc.doc_type !== 'CS') throw new Error('doc_type must be CN or CS');
+  if (!DOC_TYPES[doc.doc_type]) throw new Error('doc_type must be CON, CS or CN');
   if (!doc.agent) throw new Error('Missing agent');
   if (!doc.debtor_name) throw new Error('Missing debtor_name');
 
@@ -336,10 +367,11 @@ function validateDoc_(doc) {
   if (isNaN(when.getTime())) throw new Error('Bad datetime');
 
   var lines = (doc.lines || []).map(function (l) {
-    var type = l.line_type || (doc.doc_type === 'CS' ? 'SOLD' : 'CONSIGN');
+    var type = l.line_type || { CS: 'SOLD', CN: 'CONSIGN', CON: 'SHELF' }[doc.doc_type];
     if (!LINE_TYPES[type]) throw new Error('Bad line_type: ' + type);
     if (doc.doc_type === 'CS' && type !== 'SOLD') throw new Error('Cash sale lines must be SOLD');
-    if (doc.doc_type === 'CN' && type === 'SOLD') throw new Error('Consignment lines cannot be SOLD');
+    if (doc.doc_type === 'CN' && type !== 'CONSIGN' && type !== 'RETURN_EXPIRED') throw new Error('Bad line on a consignment note: ' + type);
+    if (doc.doc_type === 'CON' && type !== 'SHELF' && type !== 'POSM') throw new Error('Consignment statement lines must be SHELF or POSM');
     var qty = Number(l.qty);
     if (!(qty >= 0) || Math.floor(qty) !== qty) throw new Error('Bad qty for ' + l.item_name);
     var price = round2_(num_(l.unit_price));
@@ -352,9 +384,11 @@ function validateDoc_(doc) {
       expiry: parseDate_(l.expiry_date),
       line_type: type
     };
-  }).filter(function (l) { return l.qty > 0 || l.expiry; });
+  // A statement line of 0 is kept: it empties that item on the shelf.
+  }).filter(function (l) { return l.qty > 0 || l.expiry || l.line_type === 'SHELF' || l.line_type === 'POSM'; });
 
-  var main = lines.filter(function (l) { return l.line_type !== 'RETURN_EXPIRED'; });
+  // Totals: what was sold / consigned / is on the shelf (not expired returns, not POSM).
+  var main = lines.filter(function (l) { return l.line_type !== 'RETURN_EXPIRED' && l.line_type !== 'POSM'; });
   return {
     uuid: String(doc.uuid),
     doc_type: doc.doc_type,
@@ -369,7 +403,7 @@ function validateDoc_(doc) {
     printed: Number(doc.printed) || 0,
     temp_no: String(doc.temp_no || ''),
     price_tier: doc.price_tier === 'consign' || doc.price_tier === 'cash' ? doc.price_tier
-      : (doc.doc_type === 'CN' ? 'consign' : 'cash'),
+      : (doc.doc_type === 'CS' ? 'cash' : 'consign'),
     lines: lines,
     total_qty: main.reduce(function (s, l) { return s + l.qty; }, 0),
     total_amount: round2_(main.reduce(function (s, l) { return s + l.amount; }, 0))
@@ -415,8 +449,8 @@ function writeDoc_(sh, docNo, d) {
 
 /**
  * The Stock tab, loaded once per submit batch.
- *   CONSIGN adds to the shelf, SOLD and RETURN_EXPIRED take away.
- *   A line's expiry date (not of a return) becomes the shelf's latest expiry.
+ *   SHELF / POSM (Consignment Statement) set the shelf to the counted total and its expiry.
+ *   CONSIGN (older notes) adds, RETURN_EXPIRED takes away. SOLD (cash sale) changes nothing.
  * "OTHER" items typed on the spot, and customers not in Customers, are not tracked.
  */
 function StockBook_(ss) {
@@ -454,6 +488,7 @@ StockBook_.prototype.apply = function (docNo, d) {
   var self = this, now = new Date();
   d.lines.forEach(function (l) {
     if (!l.item_code || l.item_code === 'OTHER') return;
+    if (l.line_type === 'SOLD') return; // cash sale: the next statement's count covers the shelf
     var k = d.debtor_code + '|' + l.item_code;
     var i = self.index[k];
     if (i == null) {
@@ -461,8 +496,16 @@ StockBook_.prototype.apply = function (docNo, d) {
       i = self.index[k] = self.rows.length - 1;
     }
     var row = self.rows[i];
-    row[4] = num_(row[4]) + STOCK_SIGN[l.line_type] * l.qty;
-    if (l.expiry && l.line_type !== 'RETURN_EXPIRED') row[5] = l.expiry;
+    if (l.line_type === 'SHELF' || l.line_type === 'POSM') {
+      row[4] = l.qty;                                   // the counted total replaces the old one
+      if (!l.qty) row[5] = '';                          // nothing left: no expiry
+      else if (l.expiry) row[5] = l.expiry;
+    } else if (l.line_type === 'CONSIGN') {
+      row[4] = num_(row[4]) + l.qty;
+      if (l.expiry) row[5] = l.expiry;
+    } else {                                            // RETURN_EXPIRED
+      row[4] = num_(row[4]) - l.qty;
+    }
     row[6] = now;
     row[7] = docNo;
     self.sh.getRange(i + 2, 1, 1, HEAD.STOCK.length).setValues([row]);
@@ -582,11 +625,15 @@ function migrateFromOld() {
   productOrder.forEach(function (name) {
     if (codeOf[name.toUpperCase()]) return;
     var code = newItemCode_(name, items);
-    items.push([code, name, 4.80, 4.50, true, name]);
+    items.push([code, name, 4.80, 4.50, true, name, 'product']);
     codeOf[name.toUpperCase()] = code;
     added.push(code + ' = ' + name);
   });
   if (added.length) report.push('New items, CHECK THEIR NAMES AND PRICES in Items: ' + added.join(', '));
+  items.forEach(function (it) { if (!it[6]) it[6] = 'product'; });
+  SEED.POSM.forEach(function (r) {
+    if (!items.some(function (it) { return it[0] === r[0]; })) items.push(r.slice());
+  });
   var itemName = {};
   items.forEach(function (it) { itemName[it[0]] = it[1]; });
 
@@ -712,9 +759,11 @@ function migrateFromOld() {
  * Sets every shelf expiry date in the Stock tab to the date on that shop's LATEST document
  * for that item (old Google Form visits and app documents), like the old "Last Visit" tab.
  * Needed because the opening dates from Customer Master ("Last Exp (Sheet 1)") are an older
- * snapshot. Expired-stock returns are ignored; a later document without a date keeps the
+ * snapshot. Only statements, older consignment notes and Form visits count (not cash sales
+ * or expired returns); a later document without a date keeps the
  * earlier date. Safe to run again; migrateFromOld runs it too.
  */
+var SHELF_DATE_LINES = { SHELF: 1, POSM: 1, CONSIGN: 1, FORM: 1 }; // lines that record the shelf's expiry
 function repairExpiry() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var known = {};
@@ -729,7 +778,9 @@ function repairExpiry() {
   var latest = {}; // customer_id|item_code → { t, exp, name }
   readTable_(ss.getSheetByName(TAB.LINES)).forEach(function (l) {
     var d = docs[String(l.doc_no)], code = String(l.item_code || ''), iso = toIsoDate_(l.expiry_date);
-    if (!d || !iso || !code || code === 'OTHER' || l.line_type === 'RETURN_EXPIRED') return;
+    var emptied = (l.line_type === 'SHELF' || l.line_type === 'POSM') && !num_(l.qty); // counted 0: no date
+    if (!d || !code || code === 'OTHER' || !SHELF_DATE_LINES[l.line_type] || !(iso || emptied)) return;
+    if (emptied) iso = '';
     var k = d.id + '|' + code;
     if (!latest[k] || d.t >= latest[k].t) latest[k] = { t: d.t, exp: iso, name: String(l.item_name || '') };
   });
@@ -743,11 +794,12 @@ function repairExpiry() {
   Object.keys(latest).forEach(function (k) {
     var L = latest[k], i = index[k];
     if (i == null) {
+      if (!L.exp) return;
       var p = k.split('|');
       rows.push([p[0], known[p[0]], p[1], L.name, 0, parseDate_(L.exp), new Date(), 'REPAIR']);
       added++;
     } else if (toIsoDate_(rows[i][5]) !== L.exp) {
-      rows[i][5] = parseDate_(L.exp);
+      rows[i][5] = L.exp ? parseDate_(L.exp) : '';
       changed++;
     }
   });

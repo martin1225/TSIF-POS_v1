@@ -2,7 +2,7 @@
 
 Phone app (PWA) for TSI Food Industries' field reps.
 
-- Issue **Consignment Notes** and **Cash Sales**.
+- Issue **Consignment Statements** (what is on the shop's shelf now) and **Cash Sales**.
 - Print them on a 58 mm Bluetooth thermal printer (tested target: POSDECK MPT-58).
 - Record them in the **TSI Sales DB** Google Sheet (owned by hq@tsifood.co), which replaces the old Google Form
   and sheet. It tracks each shop's consignment stock and expiry dates. The old history is migrated into it.

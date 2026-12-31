@@ -20,17 +20,29 @@ test('every line fits 32 columns and is plain ASCII', () => {
   }
 });
 
-test('consignment note content', () => {
+test('consignment statement content: shelf totals, stock value, POSM on loan', () => {
   const text = receiptText(receiptLines(sampleDoc('Zurina'), settings, 'OFFICE COPY'));
   console.log('\n' + text + '\n');
-  for (const s of ['TSI Food Industries Sdn Bhd', '200401001627 (640130-M)', 'CONSIGNMENT NOTE', 'OFFICE COPY',
-    'CN-0000-0000', 'STOCK CONSIGNED', 'Exp 18/06/27', 'EXPIRED STOCK RETURNED', 'Received by:', 'Issued by:', 'Zurina', 'Thank you!',
-    'Kaw.']) {
+  for (const s of ['TSI Food Industries Sdn Bhd', '200401001627 (640130-M)', 'CONSIGNMENT STATEMENT', 'OFFICE COPY',
+    'CON-0000-0000', 'STOCK ON YOUR SHELF NOW', 'Exp 18/06/27', 'DISPLAY MATERIAL (ON LOAN)', 'Rack', 'Hanging strip',
+    'Received by:', 'Issued by:', 'Zurina', 'Thank you!', 'Kaw.']) {
     assert.ok(text.includes(s), s);
   }
   assert.match(text, /5 x 4\.80\s+24\.00/);
-  assert.match(text, /TOTAL RM:\s+56\.00/); // 24.00 + 21.00 + 11.00; expired pull-back not charged
-  assert.match(text, /Total qty:\s+10/);
+  assert.match(text, /STOCK VALUE RM:\s+45\.00/); // 24.00 + 21.00; POSM not in the stock value
+  assert.match(text, /Total qty:\s+8/);
+  assert.match(text, /2 x 10\.00\s+20\.00/);
+  assert.match(text, /Value RM:\s+120\.00/);
+  assert.ok(!text.includes('TOTAL RM:'));
+});
+
+test('older consignment note (reprint) still prints with expired returns', () => {
+  const doc = { ...sampleDoc(), doc_type: 'CN', doc_no: 'CN-2611-0001', lines: [
+    { item_code: 'ORI', item_name: 'Original', qty: 5, unit_price: 4.8, expiry_date: '', line_type: 'CONSIGN' },
+    { item_code: 'CUR', item_name: 'Curry', qty: 2, unit_price: 0, expiry_date: '2026-11-01', line_type: 'RETURN_EXPIRED' }] };
+  const text = receiptText(receiptLines(doc, settings));
+  for (const s of ['CONSIGNMENT NOTE', 'STOCK CONSIGNED', 'EXPIRED STOCK RETURNED']) assert.ok(text.includes(s), s);
+  assert.match(text, /TOTAL RM:\s+24\.00/);
 });
 
 test('cash sale offline shows temporary number, skips qty-0 lines', () => {

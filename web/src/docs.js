@@ -3,7 +3,8 @@ import { db } from './db.js';
 import { syncNow } from './sync.js';
 import { rememberExpiry } from './master.js';
 
-export const DOC_LABELS = { CN: 'Consignment Note', CS: 'Cash Sale' };
+// CON: what is on the shop's shelf now (replaces the older CN, kept for credit notes later).
+export const DOC_LABELS = { CON: 'Consignment Statement', CS: 'Cash Sale', CN: 'Consignment Note (old)' };
 
 export const uuid = () =>
   crypto.randomUUID ? crypto.randomUUID()
@@ -32,9 +33,9 @@ export const docNumber = (doc) => doc.doc_no || doc.temp_no;
 export const round2 = (n) => Math.round(n * 100) / 100;
 export const rm = (n) => (Number(n) || 0).toFixed(2);
 
-/** Totals as the server calculates them (expired pull-back is RM0 and not counted). */
+/** Totals as the server calculates them (expired pull-back and POSM are not counted). */
 export function totals(lines) {
-  const main = lines.filter((l) => l.line_type !== 'RETURN_EXPIRED');
+  const main = lines.filter((l) => l.line_type !== 'RETURN_EXPIRED' && l.line_type !== 'POSM');
   return {
     qty: main.reduce((s, l) => s + l.qty, 0),
     amount: round2(main.reduce((s, l) => s + round2(l.qty * l.unit_price), 0)),
