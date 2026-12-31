@@ -57,6 +57,13 @@ Do all of this **signed in as hq@tsifood.co**, so hq@ owns the sheet and the scr
 Once a phone has sent a real document to the new database, `migrateFromOld` refuses to run, so live
 data can't be overwritten. The old sheets are not changed by any of this. Keep them as an archive.
 
+### Expiry dates (repairExpiry)
+
+The shelf expiry in `Stock` is the date on the shop's **latest document** for that item (old Google Form
+visits included), like the old "Last Visit" tab. The opening dates first copied from Customer Master's
+"Last Exp (Sheet 1)" were an older snapshot, so run **`repairExpiry`** once (after pasting the latest
+`Code.gs`). It only changes dates, never quantities, and is safe to run again. `migrateFromOld` runs it too.
+
 ### Routes (Route tab in the app)
 
 `migrateFromOld` loads them too. If you migrated before routes existed, paste the latest `Code.gs`, deploy a

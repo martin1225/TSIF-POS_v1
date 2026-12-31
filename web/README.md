@@ -15,6 +15,9 @@ Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/a
 3. **New**:
    - Choose Consignment Note / Cash Sale.
    - Search the customer. Expiry dates are filled in from the last visit.
+     Tap a date to change it: tap the year, the month, then the day.
+   - The phone's **Back** button goes to the previous screen (form → document type → the tab before);
+     it only leaves the app from the first screen.
    - Use + / − for quantities, add *Other items* if needed, then **Save & Print**.
 4. **History**:
    - **This phone**: documents made on this phone (Today / 7 days / 60 days), sync status, reprint.

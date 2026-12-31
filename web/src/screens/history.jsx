@@ -4,6 +4,8 @@
 //                  the server: app documents (Docs + DocLines) and the older visits
 //                  recorded with the Google Form. Needs internet.
 import { useEffect, useState } from 'preact/hooks';
+import { useBack } from '../back.js';
+import { DateField } from '../components/date-field.jsx';
 import { db } from '../db.js';
 import { apiGet } from '../api.js';
 import { onSyncChange, syncNow } from '../sync.js';
@@ -22,6 +24,7 @@ function isoDay(back = 0) {
 
 export function History({ cfg, master }) {
   const [view, setView] = useState('phone');
+  useBack(view === 'all', () => setView('phone'));
   return (
     <div>
       <div class="seg" style="margin-bottom:12px">
@@ -104,6 +107,7 @@ function PhoneDocs({ cfg, master }) {
 
 /* ---------------- All records (from the sheet) ---------------- */
 
+const PAST_YEARS = [2, 1, 0].map((i) => new Date().getFullYear() - i);
 const RANGES = [['Today', 0], ['7 days', 6], ['30 days', 29]];
 
 function AllRecords({ cfg, master }) {
@@ -148,8 +152,8 @@ function AllRecords({ cfg, master }) {
           ))}
         </div>
         <div class="row">
-          <label class="grow">From<input type="date" value={from} onInput={(e) => setFrom(e.currentTarget.value)} /></label>
-          <label class="grow">To<input type="date" value={to} onInput={(e) => setTo(e.currentTarget.value)} /></label>
+          <div class="grow"><label>From</label><DateField value={from} onChange={setFrom} years={PAST_YEARS} title="From" /></div>
+          <div class="grow"><label>To</label><DateField value={to} onChange={setTo} years={PAST_YEARS} title="To" /></div>
         </div>
         <div class="row">
           <select aria-label="Agent" value={agent} onChange={(e) => setAgent(e.currentTarget.value)}>

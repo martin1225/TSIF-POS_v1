@@ -7,12 +7,21 @@ import { onUpdateReady } from './pwa.js';
 import { Setup } from './screens/setup.jsx';
 import { NewDoc } from './screens/newdoc.jsx';
 import { History } from './screens/history.jsx';
-import { RoutePlan } from './screens/route.jsx';
+import { RoutePlan, savedRoute, saveRoute } from './screens/route.jsx';
+import { useBack } from './back.js';
 
 export function App() {
   const [cfg, setCfg] = useState(getConfig);
   const [master, setMaster] = useState(null);
-  const [tab, setTab] = useState('new');
+  // Screens visited, so Back returns to the previous one: ['new'], ['new', 'route', 'route:KB 2', 'new'], …
+  // ('route:NAME' = that route's shop list.)
+  const [tabs, setTabs] = useState(['new']);
+  const top = tabs[tabs.length - 1];
+  const tab = top.split(':')[0];
+  const routeName = top.startsWith('route:') ? top.slice(6) : '';
+  const setTab = (t) => setTabs(t === 'new' ? ['new']
+    : t === 'route' && savedRoute() ? ['new', 'route', `route:${savedRoute()}`] : ['new', t]);
+  const openTab = (t) => setTabs((old) => (old[old.length - 1] === t ? old : [...old, t]));
   const [newKey, setNewKey] = useState(0); // remounts New when a visit is started from Route
   const [pending, setPending] = useState(0);
   const [online, setOnline] = useState(navigator.onLine);
@@ -31,6 +40,8 @@ export function App() {
     window.addEventListener('offline', net);
     return () => { off(); window.removeEventListener('online', net); window.removeEventListener('offline', net); };
   }, []);
+
+  useBack(tabs.length > 1, () => setTabs((old) => old.slice(0, -1)), 0, tabs.length - 1);
 
   if (!master) return <div class="center">Loading…</div>;
 
@@ -58,7 +69,10 @@ export function App() {
 
       <main>
         {current === 'new' && <NewDoc key={newKey} {...props} />}
-        {current === 'route' && <RoutePlan {...props} onVisit={() => { setNewKey((k) => k + 1); setTab('new'); }} />}
+        {current === 'route' && <RoutePlan {...props} name={routeName}
+          onOpen={(n) => { saveRoute(n); openTab(`route:${n}`); }}
+          onAll={() => { saveRoute(''); setTabs((old) => (old.at(-2) === 'route' ? old.slice(0, -1) : ['new', 'route'])); }}
+          onVisit={() => { setNewKey((k) => k + 1); openTab('new'); }} />}
         {current === 'history' && <History {...props} />}
         {current === 'setup' && <Setup {...props} onDone={() => setTab('new')} />}
       </main>

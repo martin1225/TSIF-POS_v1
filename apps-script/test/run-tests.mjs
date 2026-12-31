@@ -228,4 +228,25 @@ test('migrateFromOld refuses once the app has sent documents', () => {
   assert.ok(obj('Docs').some((d) => d.source === 'app'));
 });
 
+test('repairExpiry: shelf expiry = date on the latest document (not the Customer Master snapshot)', () => {
+  // The migration already ran it: C0118 had no opening date, its Form visit had one.
+  const ana = stockOf('C0118', 'ORI');
+  assert.equal(ana.expiry_date.getFullYear(), 2025);
+  assert.equal(ana.expiry_date.getMonth(), 9);   // 26/10/2025
+  assert.equal(ana.qty, 0);
+  assert.equal(ana.last_doc_no, 'REPAIR');
+  // An OLDER document with a later date must not win; a wrong date on the shelf is put right.
+  const row = (tab, o) => sheets[tab].data.push(sheets[tab].data[0].map((h) => o[h] ?? ''));
+  row('Docs', { uuid: 'old-1', doc_no: 'F-OLD', doc_type: 'FORM', datetime: new Date(2025, 0, 1), debtor_code: 'C0001', debtor_name: 'YIE ENTERPRISE' });
+  row('DocLines', { doc_no: 'F-OLD', item_code: 'ORI', item_name: 'Original', qty: 1, expiry_date: new Date(2030, 0, 1), line_type: 'FORM' });
+  row('DocLines', { doc_no: 'F-OLD', item_code: 'JAG', item_name: 'Jagung', qty: 1, expiry_date: new Date(2026, 5, 1), line_type: 'FORM' });
+  const st = sheets.Stock.data.find((r) => r[0] === 'C0001' && r[2] === 'ORI');
+  st[5] = new Date(2020, 0, 1);
+  const qtyBefore = st[4];
+  assert.match(ctx.repairExpiry(), /1 changed, 1 added/);   // ORI back to the cash sale's date; JAG only on F-OLD
+  assert.equal(stockOf('C0001', 'ORI').expiry_date.getFullYear(), 2027);   // today's cash sale, not 2030
+  assert.equal(stockOf('C0001', 'ORI').qty, qtyBefore);                    // quantities untouched
+  assert.match(ctx.repairExpiry(), /0 changed, 0 added/);
+});
+
 console.log(`\n${passed} tests passed`);

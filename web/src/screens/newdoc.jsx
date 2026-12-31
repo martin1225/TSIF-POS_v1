@@ -7,6 +7,8 @@ import { Stepper } from '../components/stepper.jsx';
 import { DOC_LABELS, docNumber, rm, round2, saveDoc, tempNo, totals, uuid } from '../docs.js';
 import { printDoc } from '../print/index.js';
 import { connect as connectPrinter } from '../print/ble.js';
+import { useBack } from '../back.js';
+import { DateField } from '../components/date-field.jsx';
 
 export const DRAFT_KEY = 'tsi.draft';
 export const emptyDraft = () => ({ type: null, debtorId: null, tier: 'cash', shop: '', qty: {}, exp: {}, ret: {}, retExp: {}, others: [], remarks: '', showRet: false });
@@ -26,6 +28,8 @@ export function NewDoc({ cfg, master }) {
   const [done, setDone] = useState(null); // saved document
   const [msg, setMsg] = useState('');
   const gps = useRef(null);
+  // Back: from the form to the type choice (the draft is kept), from "Saved" to a new document.
+  useBack(Boolean(done || f.type), () => (done ? startNew() : upd({ type: null })));
 
   const debtor = useMemo(() => master.debtors.find((d) => d.id === f.debtorId) || null, [f.debtorId, master.debtors]);
   // Consignment stock on this shop's shelf (from the Stock tab; blank with an older server).
@@ -190,8 +194,8 @@ export function NewDoc({ cfg, master }) {
                   </div>
                   <div class="lctl">
                     <Stepper value={q} onChange={(v) => updMap('qty', item.code, v)} />
-                    <input type="date" class={e && e < today ? 'expired' : ''} value={e}
-                      onInput={(ev) => updMap('exp', item.code, ev.target.value)} />
+                    <DateField class={e && e < today ? 'expired' : ''} value={e}
+                      onChange={(v) => updMap('exp', item.code, v)} title={`Expiry · ${item.name}`} />
                     <span class="amt">{q ? rm(round2(q * price(item))) : ''}</span>
                   </div>
                 </div>
@@ -211,7 +215,7 @@ export function NewDoc({ cfg, master }) {
                   </div>
                   <div class="lctl">
                     <Stepper value={o.qty} onChange={(v) => set({ qty: v })} />
-                    <input type="date" value={o.exp} onInput={(e) => set({ exp: e.target.value })} />
+                    <DateField value={o.exp} onChange={(v) => set({ exp: v })} />
                     <span class="amt">{o.qty ? rm(round2(o.qty * (o.price || 0))) : ''}</span>
                   </div>
                 </div>
@@ -234,8 +238,8 @@ export function NewDoc({ cfg, master }) {
                         <div class="lname"><b>{item.name}{shelf(item.code) != null && <small class="shelf"> · on shelf {shelf(item.code)}</small>}</b></div>
                         <div class="lctl">
                           <Stepper value={f.ret[item.code] || 0} onChange={(v) => updMap('ret', item.code, v)} />
-                          <input type="date" value={f.retExp[item.code] || ''}
-                            onInput={(e) => updMap('retExp', item.code, e.target.value)} />
+                          <DateField value={f.retExp[item.code] || ''} title={`Expired · ${item.name}`}
+                            onChange={(v) => updMap('retExp', item.code, v)} />
                           <span class="amt" />
                         </div>
                       </div>

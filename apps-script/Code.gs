@@ -699,10 +699,60 @@ function migrateFromOld() {
   writeTable_(ss, TAB.SETTINGS, HEAD.SETTINGS, settings);
   writeTable_(ss, TAB.COUNTERS, HEAD.COUNTERS, counters.length ? counters : SEED.COUNTERS);
   report.push(importRoutes());
+  report.push(repairExpiry());
   // Tick boxes for consign_price (only on real rows: an unticked box counts as a filled row).
   if (customers.length) ss.getSheetByName(TAB.CUSTOMERS).getRange(2, 10, customers.length, 1).insertCheckboxes();
 
   var msg = 'Migration done.\n' + report.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+
+/**
+ * Sets every shelf expiry date in the Stock tab to the date on that shop's LATEST document
+ * for that item (old Google Form visits and app documents), like the old "Last Visit" tab.
+ * Needed because the opening dates from Customer Master ("Last Exp (Sheet 1)") are an older
+ * snapshot. Expired-stock returns are ignored; a later document without a date keeps the
+ * earlier date. Safe to run again; migrateFromOld runs it too.
+ */
+function repairExpiry() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var known = {};
+  readTable_(ss.getSheetByName(TAB.CUSTOMERS)).forEach(function (r) {
+    if (r.customer_id) known[String(r.customer_id).trim()] = String(r.name || '');
+  });
+  var docs = {}; // doc_no → { id, t }
+  readTable_(ss.getSheetByName(TAB.DOCS)).forEach(function (d) {
+    var id = String(d.debtor_code || '').trim(), dt = toDate_(d.datetime);
+    if (d.doc_no && known[id] != null && dt) docs[String(d.doc_no)] = { id: id, t: dt.getTime() };
+  });
+  var latest = {}; // customer_id|item_code → { t, exp, name }
+  readTable_(ss.getSheetByName(TAB.LINES)).forEach(function (l) {
+    var d = docs[String(l.doc_no)], code = String(l.item_code || ''), iso = toIsoDate_(l.expiry_date);
+    if (!d || !iso || !code || code === 'OTHER' || l.line_type === 'RETURN_EXPIRED') return;
+    var k = d.id + '|' + code;
+    if (!latest[k] || d.t >= latest[k].t) latest[k] = { t: d.t, exp: iso, name: String(l.item_name || '') };
+  });
+
+  var sh = ss.getSheetByName(TAB.STOCK);
+  var n = sh.getLastRow() - 1;
+  var rows = n > 0 ? sh.getRange(2, 1, n, HEAD.STOCK.length).getValues() : [];
+  var index = {};
+  rows.forEach(function (r, i) { index[r[0] + '|' + r[2]] = i; });
+  var changed = 0, added = 0;
+  Object.keys(latest).forEach(function (k) {
+    var L = latest[k], i = index[k];
+    if (i == null) {
+      var p = k.split('|');
+      rows.push([p[0], known[p[0]], p[1], L.name, 0, parseDate_(L.exp), new Date(), 'REPAIR']);
+      added++;
+    } else if (toIsoDate_(rows[i][5]) !== L.exp) {
+      rows[i][5] = parseDate_(L.exp);
+      changed++;
+    }
+  });
+  if (rows.length) sh.getRange(2, 1, rows.length, HEAD.STOCK.length).setValues(rows);
+  var msg = 'Expiry dates from the latest documents: ' + changed + ' changed, ' + added + ' added';
   Logger.log(msg);
   return msg;
 }

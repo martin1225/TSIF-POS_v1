@@ -10,9 +10,14 @@ const ROUTE_KEY = 'tsi.route';
 const todayIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const mapUrl = (d) => d.maps || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${d.shop || d.name} Kelantan`)}`;
 
-export function RoutePlan({ master, onVisit }) {
-  const [name, setNameState] = useState(() => { try { return localStorage.getItem(ROUTE_KEY) || ''; } catch { return ''; } });
-  const setName = (n) => { setNameState(n); try { n ? localStorage.setItem(ROUTE_KEY, n) : localStorage.removeItem(ROUTE_KEY); } catch { /* private mode */ } };
+/** The route last opened, so the Route tab reopens it. */
+export const savedRoute = () => { try { return localStorage.getItem(ROUTE_KEY) || ''; } catch { return ''; } };
+export const saveRoute = (n) => { try { n ? localStorage.setItem(ROUTE_KEY, n) : localStorage.removeItem(ROUTE_KEY); } catch { /* private mode */ } };
+
+/** name: the open route ('' = the list); onOpen(name) / onAll() change it (the app keeps it in its Back history). */
+export function RoutePlan({ master, name, onOpen, onAll, onVisit }) {
+  // Back to the list (by Back or "All routes"): don't reopen that route next time.
+  useEffect(() => { if (!name) saveRoute(''); }, [name]);
   const [doneToday, setDoneToday] = useState(new Set()); // customer codes with a document today on this phone
 
   useEffect(() => {
@@ -46,7 +51,7 @@ export function RoutePlan({ master, onVisit }) {
       <div>
         <p class="hint">Recommended: the route with the most shops not visited for {everyDays}+ days.</p>
         {ranked.map((r, i) => (
-          <section class={`card route ${i === 0 && r.due ? 'best' : ''}`} key={r.name} onClick={() => setName(r.name)}>
+          <section class={`card route ${i === 0 && r.due ? 'best' : ''}`} key={r.name} onClick={() => onOpen(r.name)}>
             <div class="row between">
               <b>{r.name}</b>
               {i === 0 && r.due > 0 && <span class="chip ok">⭐ Recommended</span>}
@@ -78,7 +83,7 @@ export function RoutePlan({ master, onVisit }) {
   return (
     <div>
       <section class="card">
-        <button class="link" onClick={() => setName('')}>← All routes</button>
+        <button class="link" onClick={onAll}>← All routes</button>
         <h3 style="margin:6px 0 2px">{route.name}</h3>
         <p class="hint">{visited} of {route.stops.length} visited today · {route.due} due</p>
       </section>

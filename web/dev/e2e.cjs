@@ -67,8 +67,16 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.getByText('Cash Sale').click();
     await page.getByPlaceholder(/Search customer/).fill('contoh satu');
     await page.locator('.matches li').first().click();
-    const firstDate = page.locator('.line input[type=date]').first();
-    assert.equal(await firstDate.inputValue(), '2027-06-18', 'expiry pre-filled from last visit');
+    const firstDate = page.locator('.line .datefield').first();
+    assert.equal(await firstDate.innerText(), '18/06/2027', 'expiry pre-filled from last visit');
+    // Quick picker: year → month → day. Back closes it without changing the date.
+    await firstDate.click();
+    await page.locator('.dp').waitFor();
+    await page.screenshot({ path: `${shots}/2-datepicker.png` });
+    await page.goBack();
+    await page.locator('.dp').waitFor({ state: 'detached' });
+    assert.equal(await firstDate.innerText(), '18/06/2027');
+    await page.getByText('Cash Sale', { exact: true }).waitFor(); // still on the form
     const plus = page.locator('.line').nth(0).getByLabel('More');
     await plus.click(); await plus.click(); await plus.click();          // Original × 3
     await page.locator('.line').nth(2).getByLabel('More').click();      // Sambal 300g × 1
@@ -101,7 +109,12 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.getByPlaceholder(/Search customer/).fill('maju aman');
     await page.locator('.matches li').first().click();
     await page.locator('.line').nth(1).getByLabel('More').click();
-    await page.locator('.line').nth(1).locator('input[type=date]').fill('2027-05-05');
+    await page.locator('.line').nth(1).locator('.datefield').click();
+    const thisYear = new Date().getFullYear();
+    await page.locator('.dp-row').getByRole('button', { name: String(thisYear + 1) }).click();
+    await page.locator('.dp-months').getByRole('button', { name: 'May' }).click();
+    await page.locator('.dp-days').getByRole('button', { name: '5', exact: true }).click();
+    assert.equal(await page.locator('.line').nth(1).locator('.datefield').innerText(), `05/05/${thisYear + 1}`);
     await page.getByText('+ Expired stock returned').click();
     await page.locator('.card').filter({ hasText: 'Expired stock returned' }).locator('.line').nth(1).getByLabel('More').click();
     await page.getByText('Save & Print').click();
@@ -179,6 +192,16 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.locator('.picked').getByText(stopName, { exact: true }).waitFor().catch(async (e) => { await page.screenshot({ path: `${shots}/fail-visit.png` }); console.log((await page.locator('main').innerText()).slice(0, 400)); throw e; }); // New screen, customer already picked
     await page.getByText('Consignment Note').click();
     await page.locator('.form .picked').getByText(stopName, { exact: true }).waitFor();   // still picked in the form
+    // --- Android Back: previous screen, not out of the app
+    await page.goBack();                                   // form → type choice (customer kept)
+    await page.locator('.choose .picked').getByText(stopName, { exact: true }).waitFor();
+    await page.goBack();                                   // New → the Route it came from
+    await page.locator('.card.stop').first().waitFor();
+    await page.goBack();                                   // route → all routes
+    await page.getByText('⭐ Recommended').waitFor();
+    await page.goBack();                                   // Route tab → New
+    await page.locator('.choose').waitFor();
+    assert.ok(page.url().startsWith('http://localhost:4173/'), 'still in the app');
     console.log('E2E passed');
   } finally {
     await browser.close();
