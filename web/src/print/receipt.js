@@ -5,7 +5,7 @@
 
 export const WIDTH = 32;
 const SEP = '-'.repeat(WIDTH);
-const TITLES = { CON: 'CONSIGNMENT STATEMENT', CN: 'CONSIGNMENT NOTE', CS: 'CASH SALE' };
+const TITLES = { CON: 'CONSIGNMENT STATEMENT', CN: 'CONSIGNMENT NOTE', CS: 'CASH SALE', CLS: 'ACCOUNT CLOSING' };
 
 const p2 = (n) => String(n).padStart(2, '0');
 const money = (n) => (Number(n) || 0).toFixed(2);
@@ -83,11 +83,13 @@ export function receiptLines(doc, s = {}, copyLabel = '') {
   add(SEP);
 
   // Lines (qty 0 lines only carry a shelf expiry date for the sheet; not printed)
-  const main = doc.lines.filter((l) => l.line_type !== 'RETURN_EXPIRED' && l.line_type !== 'POSM' && l.qty > 0);
+  const main = doc.lines.filter((l) => !['RETURN_EXPIRED', 'POSM', 'POSM_RETURN'].includes(l.line_type) && l.qty > 0);
   const ret = doc.lines.filter((l) => l.line_type === 'RETURN_EXPIRED' && l.qty > 0);
-  const posm = doc.lines.filter((l) => l.line_type === 'POSM' && l.qty > 0);
+  const posm = doc.lines.filter((l) => (l.line_type === 'POSM' || l.line_type === 'POSM_RETURN') && l.qty > 0);
   const statement = doc.doc_type === 'CON';
+  const closing = doc.doc_type === 'CLS';
   if (statement) add('STOCK ON YOUR SHELF NOW', { b: true });
+  if (closing) add('STOCK COLLECTED FROM THE SHOP', { b: true });
   if (doc.doc_type === 'CN') add('STOCK CONSIGNED', { b: true });
   // Detail line: " Exp 18/06/27" (13) + qty x price (9) + amount (9) = 31 columns.
   add(lr('Item', 'Qty x RM' + 'Amount'.padStart(10)));
@@ -101,17 +103,17 @@ export function receiptLines(doc, s = {}, copyLabel = '') {
   const qty = main.reduce((n, l) => n + l.qty, 0);
   const total = r2(main.reduce((n, l) => n + r2(l.qty * l.unit_price), 0));
   add(lr('Total qty:', String(qty)));
-  add(lr(statement ? 'STOCK VALUE RM:' : 'TOTAL RM:', money(total)), { b: true, big: true });
+  add(lr(statement || closing ? 'STOCK VALUE RM:' : 'TOTAL RM:', money(total)), { b: true, big: true });
 
   if (posm.length) {
     add(SEP);
-    add('DISPLAY MATERIAL (ON LOAN)', { b: true });
+    add(closing ? 'DISPLAY MATERIAL RETURNED' : 'DISPLAY MATERIAL (ON LOAN)', { b: true });
     for (const l of posm) {
       addWrapped(l.item_name);
       add(lr('', `${l.qty} x ${money(l.unit_price)}`.padStart(9) + money(r2(l.qty * l.unit_price)).padStart(9)));
     }
     add(lr('Value RM:', money(r2(posm.reduce((n, l) => n + r2(l.qty * l.unit_price), 0)))));
-    addWrapped('To be returned when the account closes.');
+    if (!closing) addWrapped('To be returned when the account closes.');
   }
 
   if (ret.length) {
@@ -126,14 +128,19 @@ export function receiptLines(doc, s = {}, copyLabel = '') {
     addWrapped('Remarks: ' + doc.remarks);
   }
 
+  if (closing) {
+    add(SEP);
+    addWrapped('All consigned stock and display material above has been collected. The account is closed.');
+  }
+
   // Signatures
   add(SEP);
-  add('Received by:');
+  add(closing ? 'Handed over by (shop):' : 'Received by:');
   add(''); add('');
   add('_'.repeat(24));
   add('Name/Stamp:');
   add('');
-  add('Issued by:');
+  add(closing ? 'Collected by:' : 'Issued by:');
   add(''); add('');
   add('_'.repeat(24));
   add(doc.agent);

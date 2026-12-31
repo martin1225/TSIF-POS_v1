@@ -79,6 +79,23 @@ recommended. A shop's last visit is its newest document, old Google Form visits 
 **📍 Map** (the customer's `maps_link`, else `maps_link_2`) and **➕ Visit**, which opens New with that
 customer picked.
 
+### New accounts and closing accounts
+
+- **New account** (app: Customers → ➕ New customer): the app sends a `NEW` document; the server adds a
+  Customers row with the next id (C0001 style), status Active, the agent, the shop's GPS as
+  `maps_link`, and `app_ref` = the temporary code the phone used (NEW-xxxxxxxx). Documents the
+  phone made with that code are matched to the new id. With a route chosen, the shop is added at
+  the end of that route in **Routes**.
+- **Closing** needs HQ approval:
+  1. The rep taps *Request to close this account* on the customer card (`CLQ` document): the
+     Customers **status** becomes `Close requested` and the reason is added to **notes**.
+  2. HQ approves by changing that status to **`Close approved`** (or back to `Active` to refuse).
+  3. After *Download / refresh data*, the card shows *Collect stock & close account*: the rep
+     counts the stock and display material taken back and prints the closing slip for the shop to
+     sign (`CLS` document, lines `RETURN` / `POSM_RETURN`). The server sets that shop's Stock to 0
+     and its status to `Closed`; it then disappears from the app. A closing is refused unless the
+     status is `Close approved`.
+
 ### Check-in photos (setupPhotos)
 
 Check-ins (result of the visit, optional photo, GPS, note) are saved in **Docs** as `doc_type`

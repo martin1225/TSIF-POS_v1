@@ -290,6 +290,70 @@ test('check-in (VISIT): result, note, GPS, photo saved in Drive; counts as a vis
   assert.match(ctx.setupPhotos(), /Photos are saved in: https:\/\/drive\.google\.com\/drive\/folders\/folder1/); // same folder
 });
 
+test('new account: usable at once (temporary code), id, route; close request → HQ approval → closing', () => {
+  const now = () => new Date().toISOString();
+  const base = { agent: 'Zurina', datetime: now(), lines: [] };
+  const nw = { ...base, uuid: 'u-new-1', doc_type: 'NEW', debtor_code: 'NEW-AB12CD34', debtor_name: 'KEDAI BARU',
+    customer: { name: 'KEDAI BARU', shop: 'KEDAI BARU WAKAF', business_type: 'Kedai runcit', phone: '019-1112222',
+      area: 'PASIR MAS', route: 'TANAH MERAH-PASIR MAS', tier: 'consign', maps: 'https://maps.google.com/?q=6.1,102.2', notes: 'Owner Pak Ali' } };
+  // A statement made on the phone right after (still the temporary code), sent in the same batch
+  const con = { ...base, uuid: 'u-new-con', doc_type: 'CON', debtor_code: 'NEW-AB12CD34', debtor_name: 'KEDAI BARU',
+    lines: [{ item_code: 'ORI', item_name: 'Ori', qty: 10, unit_price: 4.8, line_type: 'SHELF', expiry_date: '2027-08-01' },
+      { item_code: 'RACK', item_name: 'Rack', qty: 1, unit_price: 100, line_type: 'POSM' }] };
+  const res = post({ key: KEY, action: 'submit', docs: [nw, con] }).results;
+  assert.ok(res.every((r) => r.ok), JSON.stringify(res));
+  assert.match(res[0].doc_no, new RegExp(`^NEW-${yymm}-0001$`));
+  const c = obj('Customers').find((x) => x.app_ref === 'NEW-AB12CD34');
+  assert.match(c.customer_id, /^C\d{4}$/);
+  const maxBefore = Math.max(...obj('Customers').filter((x) => x.app_ref !== 'NEW-AB12CD34').map((x) => Number(String(x.customer_id).slice(1)) || 0));
+  assert.equal(Number(c.customer_id.slice(1)), maxBefore + 1);
+  assert.equal(c.status, 'Active');
+  assert.equal(c.consign_price, true);
+  assert.equal(c.phone, '019-1112222');
+  assert.equal(c.agent, 'Zurina');
+  const id = c.customer_id;
+  assert.equal(obj('Docs').find((x) => x.uuid === 'u-new-con').debtor_code, id);   // temporary code matched
+  assert.equal(obj('Stock').find((x) => x.customer_id === id && x.item_code === 'ORI').qty, 10);
+  const rt = obj('Routes').filter((x) => x.route === 'TANAH MERAH-PASIR MAS');
+  assert.equal(rt.at(-1).customer_id, id);
+  // Sent again: not added twice
+  assert.equal(post({ key: KEY, action: 'submit', docs: [nw] }).results[0].duplicate, true);
+  assert.equal(obj('Customers').filter((x) => x.app_ref === 'NEW-AB12CD34').length, 1);
+  assert.equal(post({ key: KEY, action: 'submit', docs: [{ ...nw, uuid: 'u-new-2', customer: { name: ' ' } }] }).results[0].ok, false);
+  let b = get({ action: 'bootstrap', key: KEY }).debtors.find((x) => x.code === id);
+  assert.equal(b.status, '');
+  assert.equal(b.tier, 'consign');
+
+  // Closing before approval is refused
+  const cls = { ...base, uuid: 'u-cls-1', doc_type: 'CLS', debtor_code: id, debtor_name: 'KEDAI BARU',
+    lines: [{ item_code: 'ORI', item_name: 'Ori', qty: 8, unit_price: 4.8, line_type: 'RETURN' },
+      { item_code: 'RACK', item_name: 'Rack', qty: 1, unit_price: 100, line_type: 'POSM_RETURN' }] };
+  assert.match(post({ key: KEY, action: 'submit', docs: [cls] }).results[0].error, /not approved/);
+  // Request
+  const clq = { ...base, uuid: 'u-clq-1', doc_type: 'CLQ', debtor_code: id, debtor_name: 'KEDAI BARU', remarks: 'Shop closed down' };
+  assert.equal(post({ key: KEY, action: 'submit', docs: [clq] }).results[0].ok, true);
+  let cust = obj('Customers').find((x) => x.customer_id === id);
+  assert.equal(cust.status, 'Close requested');
+  assert.match(cust.notes, /CLQ-\d{4}-0001 Zurina: Shop closed down/);
+  assert.equal(get({ action: 'bootstrap', key: KEY }).debtors.find((x) => x.code === id).status, 'Close requested');
+  assert.match(post({ key: KEY, action: 'submit', docs: [cls] }).results[0].error, /not approved/);
+  // HQ approves in the sheet
+  const sh = sheets.Customers, col = sh.data[0].indexOf('status');
+  sh.data.find((r) => r[0] === id)[col] = 'Close approved';
+  assert.equal(get({ action: 'bootstrap', key: KEY }).debtors.find((x) => x.code === id).status, 'Close approved');
+  const r = post({ key: KEY, action: 'submit', docs: [cls] }).results[0];
+  assert.equal(r.ok, true, r.error);
+  assert.match(r.doc_no, new RegExp(`^CLS-${yymm}-0001$`));
+  const d = obj('Docs').find((x) => x.uuid === 'u-cls-1');
+  assert.equal(d.total_qty, 8);                                   // the rack is not counted
+  assert.equal(d.total_amount, 38.4);
+  assert.ok(obj('Stock').filter((x) => x.customer_id === id).every((x) => x.qty === 0 && x.expiry_date === ''));
+  assert.equal(obj('Customers').find((x) => x.customer_id === id).status, 'Closed');
+  assert.ok(!get({ action: 'bootstrap', key: KEY }).debtors.some((x) => x.code === id)); // gone from the app
+  // Line types are checked
+  assert.equal(post({ key: KEY, action: 'submit', docs: [{ ...con, uuid: 'u-bad', lines: [{ ...cls.lines[0] }] }] }).results[0].ok, false);
+});
+
 test('records: imported Form visits + app docs with lines, filters', () => {
   const t = (p) => get({ action: 'records', key: KEY, from: '2025-01-01', to: '2030-12-31', ...p });
   const all = t({});

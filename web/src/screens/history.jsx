@@ -9,7 +9,7 @@ import { DateField } from '../components/date-field.jsx';
 import { db } from '../db.js';
 import { apiGet } from '../api.js';
 import { onSyncChange, syncNow } from '../sync.js';
-import { DOC_LABELS, VISIT_RESULTS, docNumber, fmtDateTime, rm } from '../docs.js';
+import { DOC_LABELS, PRINTABLE, VISIT_RESULTS, docNumber, fmtDateTime, rm } from '../docs.js';
 import { printDoc } from '../print/index.js';
 import { RecordCard } from '../components/record-card.jsx';
 
@@ -89,12 +89,12 @@ function PhoneDocs({ cfg, master }) {
             <div>{DOC_LABELS[d.doc_type]}{d.doc_type === 'CS' && d.price_tier === 'consign' ? ' (consignment price)' : ''} · {fmtDateTime(d.datetime)}</div>
             <div><b>{d.debtor_name}</b></div>
             <div class="row between">
-              <span>{d.doc_type === 'VISIT' ? VISIT_RESULTS[d.visit_result] : `${d.total_qty} unit · RM ${rm(d.total_amount)}`}</span>
+              <span>{d.doc_type === 'VISIT' ? VISIT_RESULTS[d.visit_result] : PRINTABLE[d.doc_type] ? `${d.total_qty} unit · RM ${rm(d.total_amount)}` : d.remarks}</span>
               {d.doc_no && d.temp_no && <small>temp: {d.temp_no}</small>}
             </div>
             {d.error && <p class="err">{d.error}</p>}
             <div class="row">
-              {d.doc_type !== 'VISIT' && <button class="btn small" onClick={() => printDoc(cfg, d, master.settings).catch((e) => setMsg('Print failed: ' + e.message))}>🖨️ Reprint</button>}
+              {PRINTABLE[d.doc_type] && <button class="btn small" onClick={() => printDoc(cfg, d, master.settings).catch((e) => setMsg('Print failed: ' + e.message))}>🖨️ Reprint</button>}
               {d.status === 'error' && <button class="btn small" onClick={() => retry(d)}>Retry sending</button>}
             </div>
           </section>
@@ -164,6 +164,9 @@ function AllRecords({ cfg, master }) {
             <option value="CS">Cash Sale</option>
             <option value="CON">Consignment Statement</option>
             <option value="VISIT">Check-in</option>
+            <option value="NEW">New account</option>
+            <option value="CLQ">Close request</option>
+            <option value="CLS">Account closing</option>
             <option value="CN">Consignment Note (old)</option>
             <option value="FORM">Google Form visit</option>
           </select>

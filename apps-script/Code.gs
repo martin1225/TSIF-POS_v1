@@ -59,7 +59,7 @@ var TAB = {
 var HEAD = {
   CUSTOMERS: ['customer_id', 'name', 'shop', 'outlet_name', 'business_type', 'phone', 'agent',
     'area', 'status', 'consign_price', 'payment_terms', 'display', 'maps_link', 'maps_link_2',
-    'registered_on', 'notes'],
+    'registered_on', 'notes', 'app_ref'],
   // form_name = product name in the old Google Form ("Cash: <form_name>"); used by the migration.
   // kind: product (sold) or posm (display material lent to the shop; price_consign = its value).
   ITEMS: ['code', 'name', 'price_consign', 'price_cash', 'active', 'form_name', 'kind'],
@@ -106,8 +106,14 @@ var SEED = {
 
 // SHELF / POSM: the total now on the shop's shelf (Consignment Statement).
 // CONSIGN / RETURN_EXPIRED: older consignment notes (added / took away). SOLD: cash sale.
-var LINE_TYPES = { SHELF: 1, POSM: 1, CONSIGN: 1, SOLD: 1, RETURN_EXPIRED: 1 };
-var DOC_TYPES = { CON: 1, CS: 1, CN: 1, VISIT: 1 };
+var LINE_TYPES = { SHELF: 1, POSM: 1, CONSIGN: 1, SOLD: 1, RETURN_EXPIRED: 1, RETURN: 1, POSM_RETURN: 1 };
+// NEW: new account (adds a Customers row; usable at once). CLQ: request to close the account.
+// CLS: account closing after HQ approved it: stock (RETURN) and POSM (POSM_RETURN) collected.
+var DOC_TYPES = { CON: 1, CS: 1, CN: 1, VISIT: 1, NEW: 1, CLQ: 1, CLS: 1 };
+// Customers.status values. HQ approves a request by changing "Close requested" to "Close approved".
+var STATUS = { ACTIVE: 'Active', CLOSE_REQUESTED: 'Close requested', CLOSE_APPROVED: 'Close approved', CLOSED: 'Closed' };
+// Lines that are not counted in a document's total qty / amount.
+var UNCOUNTED = { RETURN_EXPIRED: 1, POSM: 1, POSM_RETURN: 1 };
 // Check-in results (doc_type VISIT).
 var VISIT_RESULTS = { sold: 'Sold', closed: 'Shop closed', no_sales: 'No sales' };
 var PHOTO_FOLDER = 'TSI Sales photos'; // in the Drive of the account that deployed the web app (hq@)
@@ -313,6 +319,7 @@ function bootstrap_() {
     debtors.push({ code: id, name: name, shop: String(r.shop || '').trim(),
       area: String(r.area || '').trim(), tier: isTrue_(r.consign_price) ? 'consign' : 'cash',
       phone: String(r.phone || '').trim(),
+      status: String(r.status || '').trim().toLowerCase() === 'active' ? '' : String(r.status || '').trim(),
       stock: s.stock, exp: s.exp, maps: String(r.maps_link || r.maps_link_2 || '').trim(),
       last_visit: lastVisit[id] ? Utilities.formatDate(lastVisit[id], TZ, 'yyyy-MM-dd') : '' });
   });
@@ -373,7 +380,19 @@ function submitDocs_(docs) {
           return;
         }
         var d = validateDoc_(doc);
+        if (d.doc_type === 'NEW') {
+          // The phone used a temporary code (app_ref) for this customer; later documents
+          // that still carry it are matched to the new customer_id.
+          d.debtor_code = addCustomer_(ss, d.customer, d.agent, d.debtor_code, d.datetime);
+          d.remarks = d.remarks || d.customer.notes;
+          stock.customers = null;                         // reload: the new customer is known now
+        }
         d.debtor_code = stock.customerId(d.debtor_code, d.debtor_name);
+        var status = d.doc_type === 'CLQ' || d.doc_type === 'CLS' ? customerStatus_(ss, d.debtor_code) : null;
+        if (status && !status.row) throw new Error('Customer ' + d.debtor_code + ' not found');
+        if (d.doc_type === 'CLS' && status.status !== STATUS.CLOSE_APPROVED) {
+          throw new Error('HQ has not approved closing this account (status: ' + (status.status || STATUS.ACTIVE) + ')');
+        }
         var docNo = nextDocNo_(ss, d.doc_type);
         // The photo first: if Drive fails, nothing is written and the phone tries again later
         // (that number is then skipped).
@@ -387,6 +406,10 @@ function submitDocs_(docs) {
         // is the "committed" marker used for duplicate checks.
         writeLines_(ss, docNo, d);
         stock.apply(docNo, d);
+        if (d.doc_type === 'CLQ' && status.status !== STATUS.CLOSE_APPROVED && status.status !== STATUS.CLOSED) {
+          setCustomerStatus_(ss, status, STATUS.CLOSE_REQUESTED, docNo + ' ' + d.agent + ': ' + d.remarks);
+        }
+        if (d.doc_type === 'CLS') setCustomerStatus_(ss, status, STATUS.CLOSED, docNo + ' stock and POSM collected');
         writeDoc_(docsSheet, docNo, d);
         SpreadsheetApp.flush();
         existing[uuid] = docNo;
@@ -404,7 +427,18 @@ function submitDocs_(docs) {
 /** Checks and normalises one incoming document. Amounts are recalculated here. */
 function validateDoc_(doc) {
   if (!doc || !doc.uuid) throw new Error('Missing uuid');
-  if (!DOC_TYPES[doc.doc_type]) throw new Error('doc_type must be CON, CS or CN');
+  if (!DOC_TYPES[doc.doc_type]) throw new Error('Unknown doc_type: ' + doc.doc_type);
+  var cust = null;
+  if (doc.doc_type === 'NEW') {
+    var c = doc.customer || {};
+    if (!String(c.name || '').trim()) throw new Error('A new account needs a name');
+    cust = {};
+    ['name', 'shop', 'business_type', 'phone', 'area', 'route', 'maps', 'notes'].forEach(function (k) {
+      cust[k] = String(c[k] == null ? '' : c[k]).trim();
+    });
+    cust.tier = c.tier === 'consign' ? 'consign' : 'cash';
+    doc.debtor_name = doc.debtor_name || cust.name;
+  }
   if (!doc.agent) throw new Error('Missing agent');
   if (!doc.debtor_name) throw new Error('Missing debtor_name');
 
@@ -412,12 +446,14 @@ function validateDoc_(doc) {
   if (isNaN(when.getTime())) throw new Error('Bad datetime');
 
   var lines = (doc.lines || []).map(function (l) {
-    if (doc.doc_type === 'VISIT') throw new Error('A check-in has no item lines');
-    var type = l.line_type || { CS: 'SOLD', CN: 'CONSIGN', CON: 'SHELF' }[doc.doc_type];
+    if ({ VISIT: 1, NEW: 1, CLQ: 1 }[doc.doc_type]) throw new Error('This document has no item lines');
+    var type = l.line_type || { CS: 'SOLD', CN: 'CONSIGN', CON: 'SHELF', CLS: 'RETURN' }[doc.doc_type];
     if (!LINE_TYPES[type]) throw new Error('Bad line_type: ' + type);
     if (doc.doc_type === 'CS' && type !== 'SOLD') throw new Error('Cash sale lines must be SOLD');
     if (doc.doc_type === 'CN' && type !== 'CONSIGN' && type !== 'RETURN_EXPIRED') throw new Error('Bad line on a consignment note: ' + type);
     if (doc.doc_type === 'CON' && type !== 'SHELF' && type !== 'POSM') throw new Error('Consignment statement lines must be SHELF or POSM');
+    if (doc.doc_type === 'CLS' && type !== 'RETURN' && type !== 'POSM_RETURN') throw new Error('Closing lines must be RETURN or POSM_RETURN');
+    if (doc.doc_type !== 'CLS' && (type === 'RETURN' || type === 'POSM_RETURN')) throw new Error(type + ' lines are only for an account closing');
     var qty = Number(l.qty);
     if (!(qty >= 0) || Math.floor(qty) !== qty) throw new Error('Bad qty for ' + l.item_name);
     var price = round2_(num_(l.unit_price));
@@ -434,7 +470,7 @@ function validateDoc_(doc) {
   }).filter(function (l) { return l.qty > 0 || l.expiry || l.line_type === 'SHELF' || l.line_type === 'POSM'; });
 
   // Totals: what was sold / consigned / is on the shelf (not expired returns, not POSM).
-  var main = lines.filter(function (l) { return l.line_type !== 'RETURN_EXPIRED' && l.line_type !== 'POSM'; });
+  var main = lines.filter(function (l) { return !UNCOUNTED[l.line_type]; });
   var visit = doc.doc_type === 'VISIT';
   if (visit && !VISIT_RESULTS[doc.visit_result]) throw new Error('visit_result must be sold, closed or no_sales');
   var photo = visit && doc.photo_data ? String(doc.photo_data) : '';
@@ -457,6 +493,7 @@ function validateDoc_(doc) {
     visit_result: visit ? String(doc.visit_result) : '',
     photo_data: photo,
     photo: '',
+    customer: cust,
     lines: lines,
     total_qty: main.reduce(function (s, l) { return s + l.qty; }, 0),
     total_amount: round2_(main.reduce(function (s, l) { return s + l.amount; }, 0))
@@ -501,6 +538,59 @@ function writeDoc_(sh, docNo, d) {
 }
 
 /**
+ * Adds a customer from the app (new account) and returns its customer_id (C0001 style,
+ * one more than the highest). Columns are found by header name. With a route, the shop is
+ * added at the end of that route.
+ */
+function addCustomer_(ss, c, agent, appRef, when) {
+  var sh = ss.getSheetByName(TAB.CUSTOMERS);
+  var values = sh.getDataRange().getValues();
+  var head = values[0].map(function (h) { return String(h).trim(); });
+  var max = 0, again = '';
+  values.slice(1).forEach(function (r) {
+    var m = /^C(\d+)$/.exec(String(r[head.indexOf('customer_id')]).trim());
+    if (m) max = Math.max(max, Number(m[1]));
+    if (appRef && String(r[head.indexOf('app_ref')]).trim() === appRef) again = String(r[head.indexOf('customer_id')]).trim();
+  });
+  if (again) return again; // sent before but not finished: don't add the customer twice
+  var id = 'C' + ('000' + (max + 1)).slice(-4);
+  var o = { customer_id: id, name: c.name, shop: c.shop, business_type: c.business_type, phone: c.phone,
+    agent: agent, area: c.area, status: STATUS.ACTIVE, consign_price: c.tier === 'consign',
+    maps_link: c.maps, registered_on: when, notes: c.notes, app_ref: appRef || '' };
+  sh.appendRow(head.map(function (h) { return o[h] === undefined ? '' : o[h]; }));
+  if (c.route) {
+    var rs = ss.getSheetByName(TAB.ROUTES), seq = 0;
+    readTable_(rs).forEach(function (r) {
+      if (String(r.route).trim() === c.route) seq = Math.max(seq, num_(r.seq));
+    });
+    rs.appendRow([c.route, seq + 1, id, c.name, true]);
+  }
+  return id;
+}
+
+/** { row, col, status } of a customer in Customers (row 0 = not found). */
+function customerStatus_(ss, id) {
+  var sh = ss.getSheetByName(TAB.CUSTOMERS);
+  var values = sh.getDataRange().getValues();
+  var head = values[0].map(function (h) { return String(h).trim(); });
+  var ci = head.indexOf('customer_id'), si = head.indexOf('status'), ni = head.indexOf('notes');
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][ci]).trim() === id) {
+      return { sh: sh, row: i + 1, col: si + 1, notesCol: ni + 1, notes: String(values[i][ni] || ''), status: String(values[i][si] || '').trim() };
+    }
+  }
+  return { row: 0 };
+}
+
+function setCustomerStatus_(ss, st, status, note) {
+  st.sh.getRange(st.row, st.col).setValue(status);
+  if (note && st.notesCol > 0) {
+    var when = Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy');
+    st.sh.getRange(st.row, st.notesCol).setValue((st.notes ? st.notes + '\n' : '') + when + ' ' + note);
+  }
+}
+
+/**
  * The Stock tab, loaded once per submit batch.
  *   SHELF / POSM (Consignment Statement) set the shelf to the counted total and its expiry.
  *   CONSIGN (older notes) adds, RETURN_EXPIRED takes away. SOLD (cash sale) changes nothing.
@@ -519,26 +609,38 @@ function StockBook_(ss) {
 /** The customer_id for a document: the code sent by the app if it is a known id, else a name match. */
 StockBook_.prototype.customerId = function (code, name) {
   if (!this.customers) {
-    var ids = {}, names = {};
+    var ids = {}, names = {}, refs = {};
     readTable_(this.ss.getSheetByName(TAB.CUSTOMERS)).forEach(function (r) {
       var id = String(r.customer_id || '').trim();
       if (!id) return;
       ids[id] = true;
+      var ref = String(r.app_ref || '').trim();
+      if (ref) refs[ref] = id;
       [r.name, r.shop, r.outlet_name].forEach(function (x) {
         var k = normName_(x);
         if (k && !names[k]) names[k] = id;
       });
     });
-    this.customers = { ids: ids, names: names };
+    this.customers = { ids: ids, names: names, refs: refs };
   }
   code = String(code || '').trim();
   if (this.customers.ids[code]) return code;
+  if (this.customers.refs[code]) return this.customers.refs[code];
   return this.customers.names[normName_(name)] || this.customers.names[normName_(code)] || code;
 };
 
 StockBook_.prototype.apply = function (docNo, d) {
   if (!this.customers || !this.customers.ids[d.debtor_code]) return;
   var self = this, now = new Date();
+  if (d.doc_type === 'CLS') {
+    // Closing: everything goes back, whatever was counted, so the shop's shelf is empty.
+    this.rows.forEach(function (row, i) {
+      if (row[0] !== d.debtor_code || (!num_(row[4]) && !row[5])) return;
+      row[4] = 0; row[5] = ''; row[6] = now; row[7] = docNo;
+      self.sh.getRange(i + 2, 1, 1, HEAD.STOCK.length).setValues([row]);
+    });
+    return;
+  }
   d.lines.forEach(function (l) {
     if (!l.item_code || l.item_code === 'OTHER') return;
     if (l.line_type === 'SOLD') return; // cash sale: the next statement's count covers the shelf
@@ -715,7 +817,7 @@ function migrateFromOld() {
       String(get(r, 'Phone (WhatsApp)')), String(get(r, 'Agent')), String(get(r, 'Area')),
       String(get(r, 'Outlet Status') || 'Active'), false, String(get(r, 'Payment Terms')),
       String(get(r, 'Display')), String(get(r, 'Google Maps Link')), String(get(r, 'Other Maps Link')),
-      toDate_(get(r, 'Registered On')) || '', notes.join('; ')]);
+      toDate_(get(r, 'Registered On')) || '', notes.join('; '), '']);
     [name, get(r, 'Business Name'), get(r, 'Name in Outlet Listing')].forEach(function (n) {
       var k = normName_(n), lk = looseName_(n);
       if (k && !nameToId[k]) nameToId[k] = id;
@@ -826,7 +928,8 @@ function repairExpiry() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var known = {};
   readTable_(ss.getSheetByName(TAB.CUSTOMERS)).forEach(function (r) {
-    if (r.customer_id) known[String(r.customer_id).trim()] = String(r.name || '');
+    // Closed accounts are left alone: their stock was collected (CLS), so no dates.
+    if (r.customer_id && String(r.status || '').trim().toLowerCase() !== 'closed') known[String(r.customer_id).trim()] = String(r.name || '');
   });
   var docs = {}; // doc_no → { id, t }
   readTable_(ss.getSheetByName(TAB.DOCS)).forEach(function (d) {

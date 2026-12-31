@@ -42,7 +42,14 @@ http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/dump') {
     res.writeHead(200, cors);
-    return res.end(JSON.stringify(Object.fromEntries(['Docs', 'DocLines', 'Counters', 'Stock'].map((k) => [k, sheets[k].data])), null, 1));
+    return res.end(JSON.stringify(Object.fromEntries(['Docs', 'DocLines', 'Counters', 'Stock', 'Customers', 'Routes'].map((k) => [k, sheets[k].data])), null, 1));
+  }
+  if (url.pathname === '/hq-status') { // HQ changing Customers.status by hand, e.g. ?id=C0900&status=Close approved
+    const col = sheets.Customers.data[0].indexOf('status');
+    const row = sheets.Customers.data.find((r) => r[0] === url.searchParams.get('id'));
+    if (row) row[col] = url.searchParams.get('status');
+    res.writeHead(row ? 200 : 404, cors);
+    return res.end(JSON.stringify({ ok: !!row }));
   }
   if (req.method === 'OPTIONS') { res.writeHead(405); return res.end(); } // like Apps Script: no preflight support
   let body = '';

@@ -67,3 +67,17 @@ test('ESC/POS bytes: init, text, cut; base64 for RawBT', () => {
   assert.ok(bytes.every((b) => b < 0x80));
   assert.ok(Buffer.from(toBase64(bytes), 'base64').equals(Buffer.from(bytes)));
 });
+
+test('account closing slip: stock collected, POSM returned, both sign', () => {
+  const doc = { ...sampleDoc(), doc_type: 'CLS', remarks: '', lines: [
+    { item_code: 'ORI', item_name: 'Kerepek Ubi Masin 150g', qty: 5, unit_price: 4.8, line_type: 'RETURN', expiry_date: '2027-06-18' },
+    { item_code: 'RACK', item_name: 'Rack', qty: 1, unit_price: 100, line_type: 'POSM_RETURN' },
+  ] };
+  const lines = receiptLines(doc, {});
+  const text = receiptText(lines);
+  assert.ok(lines.every((l) => l.t.length <= WIDTH));
+  for (const t of ['ACCOUNT CLOSING', 'STOCK COLLECTED FROM THE SHOP', 'DISPLAY MATERIAL RETURNED', 'Handed over by (shop):', 'Collected by:']) assert.ok(text.includes(t), t);
+  assert.match(text, /STOCK VALUE RM:\s+24\.00/);
+  assert.match(text, /Total qty:\s+5/);
+  assert.ok(!text.includes('To be returned when the account closes.'));
+});

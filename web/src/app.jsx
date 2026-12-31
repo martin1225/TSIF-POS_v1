@@ -10,6 +10,7 @@ import { History } from './screens/history.jsx';
 import { RoutePlan, savedRoute, saveRoute } from './screens/route.jsx';
 import { Customers } from './screens/customer.jsx';
 import { CheckIn } from './screens/checkin.jsx';
+import { NewAccount, Closing } from './screens/account.jsx';
 import { useBack } from './back.js';
 
 export function App() {
@@ -25,6 +26,8 @@ export function App() {
   const checkCode = top.startsWith('checkin:') ? top.slice(8) : '';
   const visitFromHere = () => { setNewKey((k) => k + 1); openTab('new'); };
   const checkIn = (c) => openTab(`checkin:${c}`);
+  const closeCode = top.startsWith('closing:') ? top.slice(8) : '';
+  const reload = () => loadMaster().then(setMaster);
   const setTab = (t) => setTabs(t === 'new' ? ['new']
     : t === 'route' && savedRoute() ? ['new', 'route', `route:${savedRoute()}`] : ['new', t]);
   const openTab = (t) => setTabs((old) => (old[old.length - 1] === t ? old : [...old, t]));
@@ -82,7 +85,12 @@ export function App() {
           onCard={(c) => openTab(`customers:${c}`)} onCheckIn={checkIn} />}
         {current === 'customers' && <Customers {...props} code={custCode}
           onOpen={(c) => openTab(`customers:${c}`)} onCheckIn={checkIn}
-          onVisit={() => { setNewKey((k) => k + 1); openTab('new'); }} />}
+          onVisit={() => { setNewKey((k) => k + 1); openTab('new'); }}
+          onNew={() => openTab('newacc')} onClosing={(c) => openTab(`closing:${c}`)} onChanged={reload} />}
+        {current === 'newacc' && <NewAccount {...props}
+          onDone={(c) => reload().then(() => setTabs((old) => [...old.slice(0, -1), `customers:${c}`]))} />}
+        {current === 'closing' && <Closing key={top} {...props} code={closeCode}
+          onBack={() => reload().then(() => setTabs((old) => old.slice(0, -1)))} />}
         {current === 'checkin' && <CheckIn key={top} {...props} code={checkCode}
           onBack={() => setTabs((old) => old.slice(0, -1))} onVisit={visitFromHere} />}
         {current === 'history' && <History {...props} />}

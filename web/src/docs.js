@@ -4,7 +4,12 @@ import { syncNow } from './sync.js';
 import { rememberExpiry } from './master.js';
 
 // CON: what is on the shop's shelf now (replaces the older CN, kept for credit notes later).
-export const DOC_LABELS = { CON: 'Consignment Statement', CS: 'Cash Sale', VISIT: 'Check-in', CN: 'Consignment Note (old)' };
+export const DOC_LABELS = { CON: 'Consignment Statement', CS: 'Cash Sale', VISIT: 'Check-in', CN: 'Consignment Note (old)',
+  NEW: 'New account', CLQ: 'Close request', CLS: 'Account closing' };
+// Lines not counted in a document's totals (the server has the same list).
+// Documents with a printed receipt (the others are records only).
+export const PRINTABLE = { CON: 1, CS: 1, CN: 1, CLS: 1 };
+export const UNCOUNTED = { RETURN_EXPIRED: 1, POSM: 1, POSM_RETURN: 1 };
 // Check-in results (VISIT documents).
 export const VISIT_RESULTS = { sold: '🛒 Sold', closed: '🔒 Shop closed', no_sales: '➖ No sales' };
 
@@ -37,7 +42,7 @@ export const rm = (n) => (Number(n) || 0).toFixed(2);
 
 /** Totals as the server calculates them (expired pull-back and POSM are not counted). */
 export function totals(lines) {
-  const main = lines.filter((l) => l.line_type !== 'RETURN_EXPIRED' && l.line_type !== 'POSM');
+  const main = lines.filter((l) => !UNCOUNTED[l.line_type]);
   return {
     qty: main.reduce((s, l) => s + l.qty, 0),
     amount: round2(main.reduce((s, l) => s + round2(l.qty * l.unit_price), 0)),

@@ -163,3 +163,8 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; color:
 .checkin .photo img, .recphoto { display: block; width: 100%; max-height: 320px; object-fit: contain; border-radius: 8px; background: #000; margin-top: 4px; }
 .photobtn { display: inline-block; color: var(--text); cursor: pointer; margin: 0; }
 .chip.info { background: #dbeafe; color: #1e40af; }
+
+/* Accounts */
+.banner.warn { background: #fef3c7; } .banner.err { background: #fee2e2; }
+.banner .hint { margin: 4px 0 8px; }
+.account input, .account select, .closereq select { width: 100%; }

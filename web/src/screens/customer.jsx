@@ -11,12 +11,13 @@ import { db } from '../db.js';
 import { fmtDate, rm, round2 } from '../docs.js';
 import { agoText, daysSince, mapUrl } from '../routes.js';
 import { startDraftFor } from './newdoc.jsx';
+import { CloseRequest } from './account.jsx';
 
 const todayIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const SOON_DAYS = 30; // expiry within this many days is shown in orange
 
 /** code: the customer shown ('' = search). onOpen(code), onVisit() after a draft is started. */
-export function Customers({ cfg, master, code, onOpen, onVisit, onCheckIn }) {
+export function Customers({ cfg, master, code, onOpen, onVisit, onCheckIn, onNew, onClosing, onChanged }) {
   const debtor = master.debtors.find((d) => d.code === code);
   if (!debtor) {
     return (
@@ -24,13 +25,17 @@ export function Customers({ cfg, master, code, onOpen, onVisit, onCheckIn }) {
         <h3>Customers</h3>
         <p class="hint">Search a customer to see what is on their shelf and all their documents.</p>
         <DebtorPicker debtors={master.debtors} value={null} onChange={(d) => d && onOpen(d.code)} />
+        <div class="row" style="margin-top:12px">
+          <button class="btn" onClick={onNew}>➕ New customer</button>
+        </div>
       </section>
     );
   }
-  return <Card key={code} cfg={cfg} master={master} d={debtor} onVisit={onVisit} onCheckIn={onCheckIn} />;
+  return <Card key={code} cfg={cfg} master={master} d={debtor} onVisit={onVisit} onCheckIn={onCheckIn}
+    onClosing={onClosing} onChanged={onChanged} />;
 }
 
-function Card({ cfg, master, d, onVisit, onCheckIn }) {
+function Card({ cfg, master, d, onVisit, onCheckIn, onClosing, onChanged }) {
   const today = todayIso();
   const [recs, setRecs] = useState(null);   // from the sheet; null = loading / not loaded
   const [local, setLocal] = useState([]);   // this phone's documents for this customer
@@ -74,6 +79,7 @@ function Card({ cfg, master, d, onVisit, onCheckIn }) {
         <h3 style="margin-bottom:2px">{d.name}</h3>
         {d.shop && d.shop !== d.name && <div>{d.shop}</div>}
         <div class="hint">{[d.code, d.area].filter(Boolean).join(' · ')}</div>
+        {d.isNew && <div class="hint">New customer: the office gives it a customer code once sent.</div>}
         <div class="hint">Last visit: {agoText(days)}{d.last_visit ? ` (${fmtDate(d.last_visit)})` : ''}</div>
         <div class="row">
           <a class="btn small" href={mapUrl(d)} target="_blank" rel="noopener">📍 Map</a>
@@ -86,6 +92,17 @@ function Card({ cfg, master, d, onVisit, onCheckIn }) {
           <button class="btn small" onClick={() => onCheckIn(d.code)}>✅ Check in</button>
         </div>
       </section>
+
+      {d.status === 'Close requested' && (
+        <section class="card banner warn">🔒 Closing requested: waiting for HQ approval.</section>
+      )}
+      {d.status === 'Close approved' && (
+        <section class="card banner err">
+          <b>🔒 HQ approved closing this account.</b>
+          <p class="hint">Collect the stock and display material and print the closing slip.</p>
+          <button class="btn primary" onClick={() => onClosing(d.code)}>Collect stock &amp; close account</button>
+        </section>
+      )}
 
       <section class="card">
         <h3>On the shelf now</h3>
@@ -129,6 +146,7 @@ function Card({ cfg, master, d, onVisit, onCheckIn }) {
         </div>
       ))}
       {recs && !docs.length && <p class="center">No documents yet.</p>}
+      {!d.status && !d.isNew && <div class="center" style="margin:16px 0"><CloseRequest cfg={cfg} d={d} onSent={onChanged} /></div>}
     </div>
   );
 }

@@ -279,6 +279,86 @@ const yymm = (() => { const d = new Date(); return String(d.getFullYear()).slice
     await page.locator('.card.record').filter({ hasText: 'Check-in' }).click();
     await page.getByRole('link', { name: /Open photo/ }).waitFor();
     console.log('Check-in OK');
+
+    // --- New account: usable at once, then a statement for it, then close it (HQ approves)
+    const table = async (tab) => {
+      const d = (await (await fetch('http://localhost:8787/dump')).json())[tab];
+      return d.slice(1).map((r) => Object.fromEntries(d[0].map((h, i) => [h, r[i]])));
+    };
+    const refresh = async () => {
+      await page.getByRole('button', { name: /Settings/ }).click();
+      await page.getByText('Download / refresh data').click();
+      await page.getByText(/downloaded from/).waitFor();
+    };
+    await page.getByRole('button', { name: /Customers/ }).click();
+    while (!(await page.getByRole('button', { name: /New customer/ }).isVisible())) await page.goBack(); // to the search
+    await page.getByRole('button', { name: /New customer/ }).click();
+    await page.getByTestId('newgps').filter({ hasText: '6.12540' }).waitFor();
+    const acc = page.locator('.account');
+    await acc.locator('input').nth(0).fill('Kedai Baru Ujian');
+    await acc.locator('input').nth(1).fill('Baru Mart');
+    await acc.locator('select').nth(0).selectOption('Kedai runcit');
+    await acc.locator('input[type=tel]').fill('019-111 2222');
+    await acc.locator('select').nth(1).selectOption('TANAH MERAH-PASIR MAS');
+    await acc.locator('textarea').fill('Owner Pak Ali');
+    await page.screenshot({ path: `${shots}/10-new-account.png`, fullPage: true });
+    await page.getByRole('button', { name: /Add customer/ }).click();
+    await page.locator('h3', { hasText: 'KEDAI BARU UJIAN' }).waitFor();          // its card, straight away
+    const cust = (await table('Customers')).find((x) => x.name === 'KEDAI BARU UJIAN');
+    assert.ok(cust, 'customer added to the sheet');
+    assert.match(cust.customer_id, /^C\d{4}$/);
+    assert.match(cust.app_ref, /^NEW-/);
+    assert.equal(cust.consign_price, true);
+    assert.match(cust.maps_link, /query=6\.1254,102\.2381/);
+    assert.equal((await table('Routes')).at(-1).customer_id, cust.customer_id);
+    // Statement with the temporary code (before any download)
+    await page.getByRole('button', { name: /Statement/ }).click();
+    await page.locator('.doctype').getByText('Consignment Statement').waitFor();
+    await page.locator('.line').nth(0).getByLabel('More').click({ clickCount: 5 });
+    await page.locator('.line').filter({ hasText: 'Rack' }).getByLabel('More').click();
+    await page.getByRole('button', { name: /Save/ }).click();
+    await page.getByText('✅ Saved').waitFor();
+    await page.getByText('Sent to office.').waitFor({ timeout: 15000 });
+    const newDocs = (await table('Docs')).filter((x) => x.debtor_code === cust.customer_id);
+    assert.deepEqual(newDocs.map((x) => x.doc_type), ['NEW', 'CON'], 'temporary code matched to the new id');
+    // Close request from the card (after a download it has its real code)
+    await refresh();
+    await page.getByRole('button', { name: /Customers/ }).click();
+    while (!(await page.getByRole('button', { name: /New customer/ }).isVisible())) await page.goBack();
+    await page.getByPlaceholder(/Search customer/).fill('baru ujian');
+    await page.locator('.matches li').first().click();
+    await page.getByText(cust.customer_id).first().waitFor();
+    await page.getByRole('button', { name: /Request to close/ }).click();
+    await page.locator('.closereq select').selectOption('Shop closed down');
+    await page.getByRole('button', { name: /Send request to HQ/ }).click();
+    await page.getByText('waiting for HQ approval').waitFor();
+    await page.waitForFunction(async () => true);
+    for (let i = 0; i < 30 && (await table('Customers')).find((x) => x.customer_id === cust.customer_id).status !== 'Close requested'; i++) await page.waitForTimeout(300);
+    assert.equal((await table('Customers')).find((x) => x.customer_id === cust.customer_id).status, 'Close requested');
+    // HQ approves in the sheet; the rep downloads, collects and closes
+    await fetch(`http://localhost:8787/hq-status?id=${cust.customer_id}&status=Close%20approved`);
+    await refresh();
+    await page.getByRole('button', { name: /Customers/ }).click();
+    await page.getByPlaceholder(/Search customer/).fill('baru ujian');
+    await page.locator('.matches li').first().click();
+    await page.getByRole('button', { name: /Collect stock/ }).click();
+    await page.getByText('Close account: collect stock').waitFor();
+    assert.match(await page.getByRole('button', { name: /Close account ·/ }).innerText(), /5 packs · RM 24\.00/);
+    await page.screenshot({ path: `${shots}/11-closing.png`, fullPage: true });
+    await clearPrinted();
+    await page.getByRole('button', { name: /Close account ·/ }).click();
+    await page.getByText('🔒 Account closed').waitFor();
+    await page.waitForFunction(() => window.__printed.slice(-4).join() === '29,86,66,0');
+    const slip = await printed();
+    for (const t of ['ACCOUNT CLOSING', 'STOCK COLLECTED FROM THE SHOP', 'DISPLAY MATERIAL RETURNED', 'Handed over by (shop):', 'Collected by:']) assert.ok(slip.includes(t), t);
+    await page.getByText('Sent to office.').waitFor({ timeout: 15000 });
+    assert.equal((await table('Customers')).find((x) => x.customer_id === cust.customer_id).status, 'Closed');
+    assert.ok((await table('Stock')).filter((x) => x.customer_id === cust.customer_id).every((x) => x.qty === 0));
+    await page.getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: /New customer/ }).waitFor();          // closed: not in the list any more
+    await page.getByPlaceholder(/Search customer/).fill('baru ujian');
+    assert.equal(await page.locator('.matches li').filter({ hasText: 'BARU UJIAN' }).count(), 0);
+    console.log('Accounts OK');
     console.log('E2E passed');
   } finally {
     await browser.close();

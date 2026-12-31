@@ -5,9 +5,12 @@ import { apiGet } from './api.js';
 
 export async function refreshMaster(cfg) {
   const data = await apiGet(cfg, 'bootstrap', 60000);
+  // New customers added on this phone whose "New account" is not sent yet: keep them.
+  const unsent = new Set((await db.docs.filter((x) => x.doc_type === 'NEW' && x.status !== 'synced').toArray()).map((x) => x.debtor_code));
+  const keep = (await db.debtors.toArray()).filter((d) => d.isNew && unsent.has(d.code)).map(({ id, ...d }) => d);
   await db.transaction('rw', db.debtors, db.items, db.meta, async () => {
     await db.debtors.clear();
-    await db.debtors.bulkAdd(data.debtors);
+    await db.debtors.bulkAdd([...data.debtors, ...keep]);
     await db.items.clear();
     await db.items.bulkAdd(data.items);
     await setMeta('agents', data.agents);
@@ -24,7 +27,7 @@ export async function refreshMaster(cfg) {
 
 export async function loadMaster() {
   const [debtors, itemsArr, agents, settings, order, at, server, routes] = await Promise.all([
-    db.debtors.toArray(), db.items.toArray(), getMeta('agents', []), getMeta('settings', {}),
+    db.debtors.filter((d) => d.status !== 'Closed').toArray(), db.items.toArray(), getMeta('agents', []), getMeta('settings', {}),
     getMeta('itemOrder', []), getMeta('masterAt', 0), getMeta('server', ''), getMeta('routes', []),
   ]);
   const items = [...itemsArr].sort((a, b) => order.indexOf(a.code) - order.indexOf(b.code));

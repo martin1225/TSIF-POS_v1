@@ -26,6 +26,13 @@ Bluetooth printer, saved to the Google Sheet through the Apps Script API in [`/a
      document (works offline, sent automatically) and counts as a visit on the Route tab. After
      "Sold" it offers to start a Statement or Cash Sale. The phone's copy of the photo is dropped once
      it is in Drive.
+   - **➕ New customer** (Customers tab): name, shop, business type, phone, area, route, price
+     and the shop's GPS. Usable straight away, even offline; the office gives it a customer code
+     when it is sent.
+   - **Closing an account**: *Request to close this account* on the card → HQ sets the status to
+     `Close approved` in the sheet → after a data download the card shows *Collect stock & close
+     account*: count the stock and display material taken back, print the closing slip; the
+     shelf goes to zero and the shop leaves the list.
    - The phone's **Back** button goes to the previous screen (form → document type → the tab before);
      it only leaves the app from the first screen.
    - Use + / − for quantities, add *Other items* if needed, then **Save & Print**.
