@@ -11,6 +11,7 @@ import { RoutePlan, savedRoute, saveRoute } from './screens/route.jsx';
 import { Customers } from './screens/customer.jsx';
 import { CheckIn } from './screens/checkin.jsx';
 import { NewAccount, Closing } from './screens/account.jsx';
+import { Expiring } from './screens/expiring.jsx';
 import { useBack } from './back.js';
 
 export function App() {
@@ -86,7 +87,8 @@ export function App() {
         {current === 'customers' && <Customers {...props} code={custCode}
           onOpen={(c) => openTab(`customers:${c}`)} onCheckIn={checkIn}
           onVisit={() => { setNewKey((k) => k + 1); openTab('new'); }}
-          onNew={() => openTab('newacc')} onClosing={(c) => openTab(`closing:${c}`)} onChanged={reload} />}
+          onNew={() => openTab('newacc')} onExpiring={() => openTab('expiring')} onClosing={(c) => openTab(`closing:${c}`)} onChanged={reload} />}
+        {current === 'expiring' && <Expiring {...props} onCard={(c) => openTab(`customers:${c}`)} />}
         {current === 'newacc' && <NewAccount {...props}
           onDone={(c) => reload().then(() => setTabs((old) => [...old.slice(0, -1), `customers:${c}`]))} />}
         {current === 'closing' && <Closing key={top} {...props} code={closeCode}

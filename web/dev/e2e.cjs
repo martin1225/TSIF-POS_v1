@@ -425,6 +425,40 @@ const yymm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kuala_Lumpur', y
     assert.ok((await table('DocLines')).some((x) => x.doc_no === lastCon.doc_no && x.line_type === 'RETURN_EXPIRED' && x.qty === 2));
     assert.equal((await table('Stock')).find((x) => x.customer_id === 'C0900' && x.item_code === 'ORI').qty, 6);
     console.log('Credit note OK');
+
+    // --- Expiring soon: shops whose shelf stock expires within the window, soonest first
+    const soon = new Date(Date.now() + 10 * 864e5 + 8 * 36e5).toISOString().slice(0, 10);   // Malaysia date + 10
+    await page.evaluate((day) => new Promise((res) => {
+      const rq = indexedDB.open('tsi-sales');
+      rq.onsuccess = () => {
+        const st = rq.result.transaction('debtors', 'readwrite').objectStore('debtors');
+        const all = st.getAll();
+        all.onsuccess = () => {
+          const d = all.result.find((x) => x.code === 'C0900');
+          d.exp = { ...d.exp, ORI: day };
+          st.put(d).onsuccess = () => res();
+        };
+      };
+    }), soon);
+    await page.getByRole('button', { name: /Customers/ }).click();
+    await page.getByRole('button', { name: /Expiring soon/ }).click();
+    await page.getByRole('button', { name: '30 days' }).click();
+    const expCard = page.locator('.expshop').filter({ hasText: 'CONTOH KEDAI SATU' });
+    await expCard.waitFor();
+    assert.match(await expCard.innerText(), /Kerepek Ubi Masin 150g · \d\d\/\d\d\/\d{4}, in 10 days\s+6/);
+    assert.match(await expCard.innerText(), /6 packs · RM 28\.80/);
+    await page.screenshot({ path: `${shots}/13-expiring.png`, fullPage: true });
+    await page.getByRole('button', { name: 'Expired' }).click();
+    assert.equal(await page.locator('.expshop').filter({ hasText: 'CONTOH KEDAI SATU' }).count(), 0);
+    await page.getByRole('button', { name: '30 days' }).click();
+    await page.getByLabel('Route').selectOption('KB 2');
+    assert.equal(await page.locator('.expshop').filter({ hasText: 'CONTOH KEDAI SATU' }).count(), 0, 'not on that route');
+    await page.getByLabel('Route').selectOption('');
+    await expCard.click();                                                      // → the card
+    await page.locator('h3', { hasText: 'CONTOH KEDAI SATU' }).waitFor();
+    await page.goBack();                                                        // → the list
+    await expCard.waitFor();
+    console.log('Expiring OK');
     console.log('E2E passed');
   } finally {
     await browser.close();

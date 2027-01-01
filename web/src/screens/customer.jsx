@@ -17,7 +17,7 @@ const todayIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e
 const SOON_DAYS = 30; // expiry within this many days is shown in orange
 
 /** code: the customer shown ('' = search). onOpen(code), onVisit() after a draft is started. */
-export function Customers({ cfg, master, code, onOpen, onVisit, onCheckIn, onNew, onClosing, onChanged }) {
+export function Customers({ cfg, master, code, onOpen, onVisit, onCheckIn, onNew, onClosing, onChanged, onExpiring }) {
   const debtor = master.debtors.find((d) => d.code === code);
   if (!debtor) {
     return (
@@ -27,6 +27,7 @@ export function Customers({ cfg, master, code, onOpen, onVisit, onCheckIn, onNew
         <DebtorPicker debtors={master.debtors} value={null} onChange={(d) => d && onOpen(d.code)} />
         <div class="row" style="margin-top:12px">
           <button class="btn" onClick={onNew}>➕ New customer</button>
+          <button class="btn" onClick={onExpiring}>⏰ Expiring soon</button>
         </div>
       </section>
     );

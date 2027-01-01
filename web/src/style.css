@@ -179,3 +179,8 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; color:
 
 .doctype.crn { background: #7c3aed; }
 .form select { width: 100%; }
+
+/* Expiring soon */
+.expiring select { width: 100%; margin-top: 8px; }
+.expshop { cursor: pointer; }
+.expshop .chip { white-space: nowrap; }
